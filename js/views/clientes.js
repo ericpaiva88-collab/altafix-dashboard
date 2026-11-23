@@ -1,23 +1,23 @@
 // ============================================================
-// views/clientes.js — CRM Visual (Variação MoM + Ordenação)
+// views/clientes.js — CRM Visual (Busca Inteligente + Impressão)
 // ============================================================
 
 import { state, ui } from '../state.js';
 import { fmtBRL, escapeHtml, diffDias, normalizarNomeCliente, abrirWhatsApp, isoDate, toast } from '../utils.js';
 import { clientesNoEscopo } from '../calc.js';
+import { imprimirHTML } from './painel.js'; // IMPORT ADICIONADO
 
 let filtroAtivo = 'todos';
 let sortCol = 'variacao'; 
 let sortDir = 'asc';      
 
-// Função exclusiva para a busca (remove acentos e pontuações básicas, mas mantém o texto)
 function limparParaBusca(txt) {
   return String(txt || '')
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '') // Remove acentos
+    .replace(/[\u0300-\u036f]/g, '')
     .toUpperCase()
-    .replace(/[.,;:\-()\/\\'`"]/g, ' ') // Substitui pontuações por espaço
-    .replace(/\s+/g, ' ') // Junta espaços duplos
+    .replace(/[.,;:\-()\/\\'`"]/g, ' ')
+    .replace(/\s+/g, ' ')
     .trim();
 }
 
@@ -27,7 +27,6 @@ export function renderClientes() {
   const countEl = document.getElementById('clientes-count');
   if (!tbody) return;
 
-  // Popula o select de vendedor
   const selVend = document.getElementById('filtro-cliente-vend');
   if (selVend && selVend.options.length <= 1) {
     let opts = '<option value="">Todos vendedores</option>';
@@ -37,23 +36,19 @@ export function renderClientes() {
     selVend.innerHTML = opts;
   }
 
-  // Popula o select de cidade limpando duplicatas e acentos
   const selCidade = document.getElementById('filtro-cliente-cidade');
   if (selCidade && selCidade.options.length <= 1) {
-    let cidadesMap = new Map();
-    
+    let cidadesSet = new Set();
     const addCidade = (cid) => {
       if (!cid || cid === '_') return;
-      const limpa = limparParaBusca(cid);
-      if (!cidadesMap.has(limpa)) cidadesMap.set(limpa, cid);
+      cidadesSet.add(cid.trim());
     };
-
     state.clientes.forEach(c => addCidade(c.cidade));
     (state.clientesImportacoes || []).forEach(ci => addCidade(ci.cidade));
     
     let opts = '<option value="">Todas cidades</option>';
-    Array.from(cidadesMap.entries()).sort((a, b) => a[0].localeCompare(b[0])).forEach(([limpa, original]) => {
-      opts += `<option value="${escapeHtml(original)}">${escapeHtml(original)}</option>`;
+    Array.from(cidadesSet).sort().forEach(cid => {
+      opts += `<option value="${escapeHtml(cid)}">${escapeHtml(cid)}</option>`;
     });
     selCidade.innerHTML = opts;
   }
@@ -83,9 +78,7 @@ export function renderClientes() {
   const fBusca = document.getElementById('filtro-cliente-busca')?.value || '';
   const fBuscaLimpa = limparParaBusca(fBusca); 
   const fVend = selVend?.value || ui.modoVendedor || '';
-  const fCidadeOriginal = selCidade?.value || ''; 
-  const fCidadeLimpa = limparParaBusca(fCidadeOriginal);
-  
+  const fCidade = selCidade?.value || ''; 
   const hj = isoDate(new Date());
 
   const mesAtual = hj.slice(0, 7);
@@ -166,10 +159,8 @@ export function renderClientes() {
   const filtrados = clientesComVar.filter(c => {
     if (fVend && c.vendedor !== fVend) return false;
     
-    // Filtro Dropdown de Cidade
-    if (fCidadeLimpa && limparParaBusca(c.cidade) !== fCidadeLimpa) return false;
+    if (fCidade && limparParaBusca(c.cidade) !== limparParaBusca(fCidade)) return false;
     
-    // Filtro de Texto Livre
     if (fBuscaLimpa) {
       const alvo = limparParaBusca(
         (c.nome || '') + ' ' + 
@@ -212,6 +203,18 @@ export function renderClientes() {
 
   if (countEl) countEl.textContent = filtrados.length + ' clientes';
 
+  // BOTÃO DE IMPRESSÃO
+  const btnImprimir = document.getElementById('btn-imprimir-clientes');
+  if (btnImprimir) {
+    btnImprimir.onclick = () => {
+      if (filtrados.length === 0) {
+        toast('⚠ Nenhum cliente para imprimir com esses filtros.');
+        return;
+      }
+      gerarImpressaoClientes(filtrados, fVend, fCidade, fBusca, filtroAtivo);
+    };
+  }
+
   if (filtrados.length === 0) {
     tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:32px; color:#888;">Nenhum cliente encontrado com esses filtros.</td></tr>';
     return;
@@ -253,6 +256,56 @@ export function renderClientes() {
       </tr>
     `;
   }).join('');
+}
+
+// FUNÇÃO DE IMPRESSÃO
+function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
+  let subTitulo = '';
+  if (fVend) {
+    const v = state.vendedores.find(x => x.id === fVend);
+    if (v) subTitulo += `Vendedor: ${v.nome} | `;
+  }
+  if (fCidade) subTitulo += `Cidade: ${fCidade} | `;
+  if (filtroAtivo !== 'todos') {
+    const labelFiltro = filtroAtivo === 'queda' ? 'Em Queda' : filtroAtivo === 'crescimento' ? 'Em Crescimento' : 'Em Risco';
+    subTitulo += `Filtro: ${labelFiltro} | `;
+  }
+  if (fBusca) subTitulo += `Busca: "${fBusca}" | `;
+  subTitulo = subTitulo.slice(0, -3); // Remove o último " | "
+
+  let html = '<table><thead><tr>';
+  html += '<th>CLIENTE</th><th>VENDEDOR</th><th>ÚLTIMA COMPRA</th><th class="num">FATURAMENTO MÊS</th><th class="num">VARIAÇÃO</th>';
+  html += '</tr></thead><tbody>';
+
+  lista.forEach(c => {
+    const v = state.vendedores.find(x => x.id === c.vendedor);
+    const fatTxt = c.vAt > 0 ? fmtBRL(c.vAt) : 'R$ 0,00';
+    
+    let varBadge = '—';
+    let corVar = '#333';
+    if (c.statusMom === 'novo') { varBadge = 'NOVO'; corVar = '#3730A3'; }
+    else if (c.statusMom === 'perdido') { varBadge = `▼ Saiu (-${fmtBRL(c.vAnt)})`; corVar = '#DC2626'; }
+    else if (c.statusMom === 'crescimento') { varBadge = `▲ +${fmtBRL(c.delta)}`; corVar = '#16A34A'; }
+    else if (c.statusMom === 'queda') { varBadge = `▼ -${fmtBRL(Math.abs(c.delta))}`; corVar = '#DC2626'; }
+
+    const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
+    const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
+    
+    const codTxt = c.codigo ? `[${c.codigo}] ` : '';
+    const cidTxt = c.cidade ? `<br><small style="color:#666;">${c.cidade}</small>` : '';
+
+    html += '<tr>';
+    html += `<td><strong>${codTxt}${escapeHtml(c.nome)}</strong>${cidTxt}</td>`;
+    html += `<td>${v ? escapeHtml(v.nome) : '—'}</td>`;
+    html += `<td>${ultimaTxt} ${diasTxt}</td>`;
+    html += `<td class="num">${fatTxt}</td>`;
+    html += `<td class="num" style="color:${corVar}; font-weight:bold;">${varBadge}</td>`;
+    html += '</tr>';
+  });
+
+  html += '</tbody></table>';
+
+  imprimirHTML('Carteira de Clientes', subTitulo, html);
 }
 
 function obterTelefoneCliente(nomeCliente) {
