@@ -1,11 +1,11 @@
 // ============================================================
-// views/clientes.js — CRM Visual (Busca Inteligente + Impressão)
+// views/clientes.js — CRM Visual (Busca Inteligente + Ações)
 // ============================================================
 
 import { state, ui } from '../state.js';
 import { fmtBRL, escapeHtml, diffDias, normalizarNomeCliente, abrirWhatsApp, isoDate, toast } from '../utils.js';
 import { clientesNoEscopo } from '../calc.js';
-import { imprimirHTML } from './painel.js'; // IMPORT ADICIONADO
+import { imprimirHTML } from './painel.js';
 
 let filtroAtivo = 'todos';
 let sortCol = 'variacao'; 
@@ -27,6 +27,7 @@ export function renderClientes() {
   const countEl = document.getElementById('clientes-count');
   if (!tbody) return;
 
+  // Popula filtros
   const selVend = document.getElementById('filtro-cliente-vend');
   if (selVend && selVend.options.length <= 1) {
     let opts = '<option value="">Todos vendedores</option>';
@@ -39,10 +40,7 @@ export function renderClientes() {
   const selCidade = document.getElementById('filtro-cliente-cidade');
   if (selCidade && selCidade.options.length <= 1) {
     let cidadesSet = new Set();
-    const addCidade = (cid) => {
-      if (!cid || cid === '_') return;
-      cidadesSet.add(cid.trim());
-    };
+    const addCidade = (cid) => { if (cid && cid !== '_') cidadesSet.add(cid.trim()); };
     state.clientes.forEach(c => addCidade(c.cidade));
     (state.clientesImportacoes || []).forEach(ci => addCidade(ci.cidade));
     
@@ -65,12 +63,8 @@ export function renderClientes() {
   document.querySelectorAll('th[data-sort]').forEach(th => {
     th.onclick = () => {
       const col = th.dataset.sort;
-      if (sortCol === col) {
-        sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-      } else {
-        sortCol = col;
-        sortDir = ['nome', 'vendedor', 'cidade'].includes(col) ? 'asc' : 'desc'; 
-      }
+      if (sortCol === col) { sortDir = sortDir === 'asc' ? 'desc' : 'asc'; } 
+      else { sortCol = col; sortDir = ['nome', 'vendedor', 'cidade'].includes(col) ? 'asc' : 'desc'; }
       renderClientes();
     };
   });
@@ -93,13 +87,9 @@ export function renderClientes() {
     if (!ci.periodoIni) return;
     const mes = ci.periodoIni.slice(0, 7);
     const norm = ci.clienteNorm;
-    
     if (mes === mesAtual) mapaAtual[norm] = (mapaAtual[norm] || 0) + (ci.valor || 0);
     if (mes === mesAnt) mapaAnt[norm] = (mapaAnt[norm] || 0) + (ci.valor || 0);
-    
-    if (ci.cidade || ci.codigo) {
-      infoExtra[norm] = { cidade: ci.cidade, codigo: ci.codigo };
-    }
+    if (ci.cidade || ci.codigo) infoExtra[norm] = { cidade: ci.cidade, codigo: ci.codigo };
   });
 
   let clientes = clientesNoEscopo(ui.escopoAtual);
@@ -124,9 +114,7 @@ export function renderClientes() {
     const cidadeFinal = (c.cidade && c.cidade !== '_') ? c.cidade : (extra.cidade || '');
 
     return { 
-      ...c, 
-      cidade: cidadeFinal,
-      codigo: c.codigo || extra.codigo,
+      ...c, cidade: cidadeFinal, codigo: c.codigo || extra.codigo,
       vAt, vAnt, delta, diasSemComprar, statusMom, nomeVendedor 
     };
   });
@@ -158,43 +146,28 @@ export function renderClientes() {
 
   const filtrados = clientesComVar.filter(c => {
     if (fVend && c.vendedor !== fVend) return false;
-    
     if (fCidade && limparParaBusca(c.cidade) !== limparParaBusca(fCidade)) return false;
-    
     if (fBuscaLimpa) {
-      const alvo = limparParaBusca(
-        (c.nome || '') + ' ' + 
-        (c.cidade || '') + ' ' + 
-        (c.codigo || '') + ' ' + 
-        (c.cnpj || '')
-      );
+      const alvo = limparParaBusca((c.nome || '') + ' ' + (c.cidade || '') + ' ' + (c.codigo || '') + ' ' + (c.cnpj || ''));
       if (!alvo.includes(fBuscaLimpa)) return false;
     }
-
     if (filtroAtivo === 'queda') return c.statusMom === 'queda' || c.statusMom === 'perdido';
     if (filtroAtivo === 'crescimento') return c.statusMom === 'crescimento' || c.statusMom === 'novo';
     if (filtroAtivo === 'risco') return c.diasSemComprar >= 30 && c.diasSemComprar < 180;
-
     return true; 
   });
 
   filtrados.sort((a, b) => {
     let valA = a[sortCol];
     let valB = b[sortCol];
-
     if (sortCol === 'vendedor') { valA = a.nomeVendedor; valB = b.nomeVendedor; }
     if (sortCol === 'faturamento') { valA = a.vAt; valB = b.vAt; }
     if (sortCol === 'variacao') { valA = a.delta; valB = b.delta; }
     if (sortCol === 'cidade') { valA = a.cidade || ''; valB = b.cidade || ''; }
-
     if (valA == null) valA = '';
     if (valB == null) valB = '';
-
-    if (typeof valA === 'string' && typeof valB === 'string') {
-      return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
-    } else {
-      return sortDir === 'asc' ? valA - valB : valB - valA;
-    }
+    if (typeof valA === 'string' && typeof valB === 'string') return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
+    return sortDir === 'asc' ? valA - valB : valB - valA;
   });
 
   document.querySelectorAll('.sort-icon').forEach(el => el.textContent = '');
@@ -203,14 +176,10 @@ export function renderClientes() {
 
   if (countEl) countEl.textContent = filtrados.length + ' clientes';
 
-  // BOTÃO DE IMPRESSÃO
   const btnImprimir = document.getElementById('btn-imprimir-clientes');
   if (btnImprimir) {
     btnImprimir.onclick = () => {
-      if (filtrados.length === 0) {
-        toast('⚠ Nenhum cliente para imprimir com esses filtros.');
-        return;
-      }
+      if (filtrados.length === 0) return toast('⚠ Nenhum cliente para imprimir.');
       gerarImpressaoClientes(filtrados, fVend, fCidade, fBusca, filtroAtivo);
     };
   }
@@ -232,13 +201,12 @@ export function renderClientes() {
     else if (c.statusMom === 'queda') varBadge = `<span style="color:var(--af-vermelho); font-weight:600; font-size:12px;">▼ -${fmtBRL(Math.abs(c.delta))}</span>`;
 
     let tel = obterTelefoneCliente(c.nome);
-    let btnAcao = '';
-    if (tel) {
-      const nomeVendedor = v ? v.nome : '';
-      btnAcao = `<button class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(c.nome)}', '${escapeHtml(nomeVendedor)}')">💬 Zap</button>`;
-    } else {
-      btnAcao = `<button class="btn btn-sm" style="background:#e2e8f0; color:#94a3b8; border-color:#cbd5e1;" onclick="event.stopPropagation(); toast('⚠ Cliente sem telefone.')">💬 Zap</button>`;
-    }
+    let nomeVendedor = v ? v.nome : '';
+    
+    // BOTOES DE ACAO
+    let btnZap = `<button class="btn btn-sm" style="background:${tel ? '#25D366' : '#e2e8f0'};color:${tel ? '#fff' : '#94a3b8'};border-color:${tel ? '#25D366' : '#cbd5e1'};" onclick="event.stopPropagation(); ${tel ? `window._abrirWhatsApp('${tel}', '${escapeHtml(c.nome)}', '${escapeHtml(nomeVendedor)}')` : `toast('⚠ Cliente sem telefone.')`}">💬</button>`;
+    
+    let btnLigar = `<button class="btn btn-sm" style="background:var(--af-preto); color:#fff; border-color:var(--af-preto);" onclick="event.stopPropagation(); window._agendarCliente('${escapeHtml(c.nome)}', '${c.codigo || ''}', '${escapeHtml(c.cidade || '')}', '${c.uf || 'PA'}', '${tel || ''}', '${c.vendedor || ''}')">📞 Ligar</button>`;
 
     const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
     const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
@@ -252,13 +220,32 @@ export function renderClientes() {
         <td style="color:var(--af-t2); font-size:12px;">${ultimaTxt} <span style="color:var(--af-t3);">${diasTxt}</span></td>
         <td class="num">${fatTxt}</td>
         <td class="num">${varBadge}</td>
-        <td style="text-align:center;">${btnAcao}</td>
+        <td style="text-align:center;">
+          <div style="display:flex; gap:4px; justify-content:center;">
+            ${btnZap}
+            ${btnLigar}
+          </div>
+        </td>
       </tr>
     `;
   }).join('');
 }
 
-// FUNÇÃO DE IMPRESSÃO
+window._agendarCliente = function(nome, codigo, cidade, uf, telefone, vendedorId) {
+  if (!window._abrirModalLigacao) return;
+  
+  const prefill = {
+    empresa: nome,
+    codigo: codigo,
+    cidade: cidade,
+    estado: uf,
+    vendedor: vendedorId || ui.modoVendedor || '',
+    telefone: telefone || ''
+  };
+  
+  window._abrirModalLigacao(null, prefill);
+};
+
 function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
   let subTitulo = '';
   if (fVend) {
@@ -290,7 +277,6 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
 
     const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
     const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
-    
     const codTxt = c.codigo ? `[${c.codigo}] ` : '';
     const cidTxt = c.cidade ? `<br><small style="color:#666;">${c.cidade}</small>` : '';
 
@@ -304,7 +290,6 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
   });
 
   html += '</tbody></table>';
-
   imprimirHTML('Carteira de Clientes', subTitulo, html);
 }
 
