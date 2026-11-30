@@ -344,21 +344,23 @@ window._abrirFichaVendedor = function(vendedorId) {
     
     let html = '';
     
-        // Resumo
+           // Resumo
     html += `<h3>Resumo do Mês (${mesNome})</h3>`;
-    html += `<table style="margin-bottom:20px; width: 100%; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px;">
+    html += `<table style="margin-bottom:20px; width: 100%; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px; border-collapse: collapse;">
       <thead>
         <tr style="background: #f8fafc;">
-          <th style="text-align: center; width: 33%; padding: 10px; border-bottom: 2px solid #cbd5e1;">Mês Anterior</th>
-          <th style="text-align: center; width: 33%; padding: 10px; border-bottom: 2px solid #cbd5e1;">Projeção Atual</th>
-          <th style="text-align: center; width: 34%; padding: 10px; border-bottom: 2px solid #cbd5e1;">Variação</th>
+          <th style="text-align: center; width: 25%; padding: 10px; border-bottom: 2px solid #cbd5e1; font-size: 11px;">Mês Anterior</th>
+          <th style="text-align: center; width: 25%; padding: 10px; border-bottom: 2px solid #cbd5e1; font-size: 11px;">Realizado Atual</th>
+          <th style="text-align: center; width: 25%; padding: 10px; border-bottom: 2px solid #cbd5e1; font-size: 11px;">Projeção</th>
+          <th style="text-align: center; width: 25%; padding: 10px; border-bottom: 2px solid #cbd5e1; font-size: 11px;">Variação</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td style="text-align: center; font-size: 14px; padding: 12px; font-weight: bold; color: #333;">${fmtBRL(d.totalAnt)}</td>
-          <td style="text-align: center; font-size: 14px; padding: 12px; font-weight: bold; color: #333;">${fmtBRL(d.fatProjetado)}</td>
-          <td style="text-align: center; font-size: 14px; padding: 12px; font-weight: bold; color:${d.variacaoPct>=0?'#16a34a':'#dc2626'};">
+          <td style="text-align: center; font-size: 13px; padding: 12px; font-weight: bold; color: #333; border-right: 1px solid #e2e8f0;">${fmtBRL(d.totalAnt)}</td>
+          <td style="text-align: center; font-size: 13px; padding: 12px; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">${fmtBRL(d.totalAt)}</td>
+          <td style="text-align: center; font-size: 13px; padding: 12px; font-weight: bold; color: #64748b; border-right: 1px solid #e2e8f0;">${fmtBRL(d.fatProjetado)}</td>
+          <td style="text-align: center; font-size: 13px; padding: 12px; font-weight: bold; color:${d.variacaoPct>=0?'#16a34a':'#dc2626'};">
             ${d.variacaoPct > 0 ? '▲ +' : '▼ '}${d.variacaoPct.toFixed(1)}%
           </td>
         </tr>
