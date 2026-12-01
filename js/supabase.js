@@ -72,51 +72,55 @@ export async function sbSessaoAtual() {
 }
 
 // ============================================================
-// PAGINAÇÃO
+// PAGINAÇÃO E FETCH
 // ============================================================
 
 export async function sbFetchAll(table, opts) {
   opts = opts || {};
   const pageSize = 1000;
 
-  let q0 = session.sb
-    .from(table)
-    .select(opts.select || '*', { count: 'exact' })
-    .range(0, pageSize - 1);
-
-  if (opts.order) q0 = q0.order(opts.order.column, opts.order.options || {});
-  if (opts.eq) Object.keys(opts.eq).forEach(k => { q0 = q0.eq(k, opts.eq[k]); });
-
-  const r0 = await q0;
-  if (r0.error) throw new Error(table + ': ' + r0.error.message);
-  if (!r0.data || r0.data.length === 0) return { data: [], error: null };
-
-  const total = r0.count != null ? r0.count : r0.data.length;
-
-  if (r0.data.length < pageSize || total <= pageSize) {
-    return { data: r0.data, error: null };
-  }
-
-  const numPaginas = Math.ceil(total / pageSize);
-  const promessas = [];
-  for (let i = 1; i < numPaginas; i++) {
-    let q = session.sb
+  try {
+    let q0 = session.sb
       .from(table)
-      .select(opts.select || '*')
-      .range(i * pageSize, (i + 1) * pageSize - 1);
-    if (opts.order) q = q.order(opts.order.column, opts.order.options || {});
-    if (opts.eq) Object.keys(opts.eq).forEach(k => { q = q.eq(k, opts.eq[k]); });
-    promessas.push(q);
+      .select(opts.select || '*', { count: 'exact' })
+      .range(0, pageSize - 1);
+
+    if (opts.order) q0 = q0.order(opts.order.column, opts.order.options || {});
+    if (opts.eq) Object.keys(opts.eq).forEach(k => { q0 = q0.eq(k, opts.eq[k]); });
+
+    const r0 = await q0;
+    if (r0.error) throw new Error(table + ': ' + r0.error.message);
+    if (!r0.data || r0.data.length === 0) return { data: [], error: null };
+
+    const total = r0.count != null ? r0.count : r0.data.length;
+
+    if (r0.data.length < pageSize || total <= pageSize) {
+      return { data: r0.data, error: null };
+    }
+
+    const numPaginas = Math.ceil(total / pageSize);
+    const promessas = [];
+    for (let i = 1; i < numPaginas; i++) {
+      let q = session.sb
+        .from(table)
+        .select(opts.select || '*')
+        .range(i * pageSize, (i + 1) * pageSize - 1);
+      if (opts.order) q = q.order(opts.order.column, opts.order.options || {});
+      if (opts.eq) Object.keys(opts.eq).forEach(k => { q = q.eq(k, opts.eq[k]); });
+      promessas.push(q);
+    }
+
+    const resultados = await Promise.all(promessas);
+    let all = r0.data.slice();
+    resultados.forEach(r => {
+      if (r.error) throw new Error(table + ': ' + r.error.message);
+      if (r.data) all = all.concat(r.data);
+    });
+
+    return { data: all, error: null };
+  } catch (e) {
+    return { data: [], error: e.message };
   }
-
-  const resultados = await Promise.all(promessas);
-  let all = r0.data.slice();
-  resultados.forEach(r => {
-    if (r.error) throw new Error(table + ': ' + r.error.message);
-    if (r.data) all = all.concat(r.data);
-  });
-
-  return { data: all, error: null };
 }
 
 // ============================================================
@@ -128,21 +132,22 @@ export async function sbCarregarTudo(lite = false) {
     filiais: [], grupos: [], vendedores: [], clientes: [], produtos: [],
     lancamentos: [], comparativo: [], cidades: [], metas: [],
     produtosMes: [], vendasItens: [], ligacoes: [], ligacoesVendas: [],
-    clientesImportacoes: [], notas1a1: [],
+    clientesImportacoes: [], notas1a1: [], planosAcao: [],
     acoesTratadas: {}, config: {}, _falhas: []
   };
 
-  const promessas = [
-    ['filiais',            sbFetchAll('filiais', { order: { column: 'nome' } })],
-    ['grupos',             sbFetchAll('grupos', { order: { column: 'nome' } })],
-    ['vendedores',         sbFetchAll('vendedores', { order: { column: 'nome' } })],
-    ['clientes',           sbFetchAll('clientes', { order: { column: 'nome' } })],
-    ['lancamentos',        sbFetchAll('lancamentos', { order: { column: 'data', options: { ascending: false } } })],
-    ['metas',              sbFetchAll('metas')],
-    ['config',             sbFetchAll('config')],
-    ['ligacoes',           sbFetchAll('ligacoes')],
-    ['notas_1a1',          sbFetchAll('notas_1a1')]
-  ];
+  const promessas = [];
+  
+  promessas.push(['filiais',            sbFetchAll('filiais', { order: { column: 'nome' } })]);
+  promessas.push(['grupos',             sbFetchAll('grupos', { order: { column: 'nome' } })]);
+  promessas.push(['vendedores',         sbFetchAll('vendedores', { order: { column: 'nome' } })]);
+  promessas.push(['clientes',           sbFetchAll('clientes', { order: { column: 'nome' } })]);
+  promessas.push(['lancamentos',        sbFetchAll('lancamentos', { order: { column: 'data', options: { ascending: false } } })]);
+  promessas.push(['metas',              sbFetchAll('metas')]);
+  promessas.push(['config',             sbFetchAll('config')]);
+  promessas.push(['ligacoes',           sbFetchAll('ligacoes')]);
+  promessas.push(['notas_1a1',          sbFetchAll('notas_1a1')]);
+  promessas.push(['planos_acao',        sbFetchAll('planos_acao')]);
 
   if (!lite) {
     promessas.push(['produtos',           sbFetchAll('produtos', { order: { column: 'codigo' } })]);
@@ -164,7 +169,7 @@ export async function sbCarregarTudo(lite = false) {
       return;
     }
     if (r.value && r.value.error) {
-      out._falhas.push({ tabela: nome, erro: r.value.error.message });
+      out._falhas.push({ tabela: nome, erro: r.value.error });
       return;
     }
     if (!r.value || !r.value.data) return;
@@ -185,6 +190,7 @@ export async function sbCarregarTudo(lite = false) {
       case 'ligacoes_vendas':      out.ligacoesVendas = r.value.data; break;
       case 'clientes_importacoes': out.clientesImportacoes = r.value.data; break;
       case 'notas_1a1':            out.notas1a1 = r.value.data; break;
+      case 'planos_acao':          out.planosAcao = r.value.data; break;
       case 'acoes_tratadas':
         r.value.data.forEach(a => { out.acoesTratadas[a.acao_id] = new Date(a.tratado_em).getTime(); });
         break;
@@ -308,18 +314,69 @@ export function aplicarDadosDoBanco(d) {
       id: n.id, vendedorId: n.vendedor_id, mes: n.mes, texto: n.texto, atualizadoEm: n.atualizado_em
     }));
   }
+  if (d.planosAcao && d.planosAcao.length > 0) {
+    state.planosAcao = d.planosAcao.map(p => ({
+      id: p.id, filialId: p.filial_id, vendedorId: p.vendedor_id, mes: p.mes,
+      descricao: p.descricao, impacto: p.impacto, prazo: p.prazo, status: p.status
+    }));
+  }
   if (d.acoesTratadas) state.acoesTratadas = Object.assign(state.acoesTratadas, d.acoesTratadas);
   if (d.config && d.config.geral) state.config = Object.assign(state.config, d.config.geral);
 }
 
 // ============================================================
-// SALVAR NOTA 1:1 E CADASTRO DE CLIENTES
+// FUNÇÕES DE SALVAR E SINCRONIZAR
 // ============================================================
+
 export async function sbSalvarNota1a1(vendedorId, mes, texto) {
   if (!session.sb) return false;
   const payload = { vendedor_id: vendedorId, mes: mes, texto: texto, atualizado_em: new Date().toISOString() };
   const { error } = await session.sb.from('notas_1a1').upsert(payload, { onConflict: 'vendedor_id,mes' });
   if (error) throw new Error(error.message);
+  return true;
+}
+
+export async function sbSalvarPlanoAcao(payload) {
+  if (!session.sb) return false;
+  const { error } = await session.sb.from('planos_acao').insert(payload);
+  if (error) throw new Error(error.message);
+  return true;
+}
+
+export async function sbTogglePlanoAcao(id, novoStatus) {
+  if (!session.sb) return false;
+  const { error } = await session.sb.from('planos_acao').update({ status: novoStatus }).eq('id', id);
+  if (error) throw new Error(error.message);
+  return true;
+}
+
+export async function sbDeletarPlanoAcao(id) {
+  if (!session.sb) return false;
+  const { error } = await session.sb.from('planos_acao').delete().eq('id', id);
+  if (error) throw new Error(error.message);
+  return true;
+}
+
+export async function sbTransferirCarteira(origemId, destinoId, filialId) {
+  if (!origemId || !destinoId || !filialId) throw new Error('Dados incompletos para transferência.');
+
+  const { error: erroClientes } = await session.sb
+    .from('clientes')
+    .update({ vendedor_id: destinoId })
+    .eq('filial_id', filialId)
+    .eq('vendedor_id', origemId);
+
+  if (erroClientes) throw new Error('Erro ao transferir clientes: ' + erroClientes.message);
+
+  const { error: erroLigacoes } = await session.sb
+    .from('ligacoes')
+    .update({ vendedor_id: destinoId })
+    .eq('filial_id', filialId)
+    .eq('vendedor_id', origemId)
+    .in('status', ['prospeccao', 'retornar', 'aguardando']);
+
+  if (erroLigacoes) console.warn('Aviso: Não foi possível transferir as ligações pendentes.', erroLigacoes.message);
+
   return true;
 }
 
@@ -387,10 +444,6 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
 
   return atualizados + paraInserir.length;
 }
-
-// ============================================================
-// UPSERTS E SINCRONIZAÇÕES
-// ============================================================
 
 export function construirMapaVendedores() {
   const mapa = {};
@@ -518,9 +571,6 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     };
   });
 
-  // =================================================================
-  // PRESERVA OS DADOS DO CADASTRO (código, cnpj, telefone, cidade) ANTES DE DELETAR
-  // =================================================================
   const existentesComContato = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
   const mapContatos = {};
   (existentesComContato.data || []).forEach(c => {
@@ -534,10 +584,9 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
         p.cnpj = mapContatos[p.nome].cnpj;
         p.telefone = mapContatos[p.nome].telefone;
         if (mapContatos[p.nome].cidade) p.cidade = mapContatos[p.nome].cidade;
-        if (mapContatos[p.nome].codigo) p.codigo = mapContatos[p.nome].codigo; // <--- A CORREÇÃO ESTÁ AQUI
+        if (mapContatos[p.nome].codigo) p.codigo = mapContatos[p.nome].codigo;
      }
   });
-  // =================================================================
 
   const delCli = await session.sb.from('clientes').delete().eq('filial_id', filialId);
   if (delCli.error) throw new Error('clientes delete: ' + delCli.error.message);
@@ -552,9 +601,6 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   return total;
 }
 
-// ============================================================
-// UPSERTS DE PRODUTOS, LANÇAMENTOS, CIDADES E OUTROS (Sem alteração)
-// ============================================================
 export async function sbUpsertProdutos(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
   const dedup = {};
@@ -857,28 +903,4 @@ export async function sbSincronizarBasesPendentes() {
     }
   }
   status('✅ Sincronizado!');
-}
-export async function sbTransferirCarteira(origemId, destinoId, filialId) {
-  if (!origemId || !destinoId || !filialId) throw new Error('Dados incompletos para transferência.');
-
-  // 1. Atualiza a tabela de clientes (o dono da carteira agora é o destino)
-  const { error: erroClientes } = await session.sb
-    .from('clientes')
-    .update({ vendedor_id: destinoId })
-    .eq('filial_id', filialId)
-    .eq('vendedor_id', origemId);
-
-  if (erroClientes) throw new Error('Erro ao transferir clientes: ' + erroClientes.message);
-
-  // 2. Atualiza as ligações futuras (agenda) para o novo vendedor
-  const { error: erroLigacoes } = await session.sb
-    .from('ligacoes')
-    .update({ vendedor_id: destinoId })
-    .eq('filial_id', filialId)
-    .eq('vendedor_id', origemId)
-    .in('status', ['prospeccao', 'retornar', 'aguardando']); // Só passa os contatos pendentes
-
-  if (erroLigacoes) console.warn('Aviso: Não foi possível transferir as ligações pendentes.', erroLigacoes.message);
-
-  return true;
 }

@@ -41,7 +41,8 @@ export const state = {
   ligacoes: [],
   ligacoesVendas: [],
   acoesTratadas: {},
-  notas1a1: [], // <--- NOVO AQUI
+  notas1a1: [], 
+  planosAcao: [], // <--- NOVO AQUI
   _historico: {},
   _produtosSnap: null,
   _produtosHistorico: {},

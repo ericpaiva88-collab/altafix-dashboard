@@ -68,7 +68,15 @@ body {
 .topbar-filters { display: flex; gap: 12px; align-items: center; }
 .topbar-actions { display: flex; gap: 8px; }
 .mobile-menu-btn { display: none; background: none; border: none; font-size: 24px; cursor: pointer; color: var(--af-t1); padding: 0 8px; }
-.content-area { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 24px; background: var(--af-bg); width: 100%; }
+.content-area { 
+  flex: 1; 
+  overflow-y: auto; 
+  overflow-x: hidden; 
+  padding: 24px; 
+  background: var(--af-bg); 
+  width: 100%; 
+  min-height: 0; 
+}
 .tab-content { display: none; animation: fadein 0.2s ease-in-out; width: 100%; }
 .tab-content.active { display: block; }
 @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -419,4 +427,26 @@ body {
 @media (max-width: 768px) {
   .numero-grande { font-size: 30px !important; }
   .kpi-value { font-size: 24px !important; }
+}
+/* ============================================================
+   BARRAS DE ROLAGEM CUSTOMIZADAS (MAIS VISÍVEIS E BONITAS)
+   ============================================================ */
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #F1F5F9; /* Cor de fundo clara */
+}
+
+::-webkit-scrollbar-thumb {
+  background: #CBD5E1; /* Cor da barra */
+  border-radius: 6px;
+  border: 2px solid #F1F5F9; /* Cria um espaço em volta da barra */
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94A3B8; /* Cor quando passa o mouse */
 }
