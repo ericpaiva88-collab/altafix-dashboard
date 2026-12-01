@@ -83,7 +83,16 @@
           </div>
           <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
             <div style="display:flex; gap:8px; align-items:center;">
+              <div style="display:flex; background:#f1f5f9; border-radius:6px; padding:2px;">
+                <button class="btn btn-sm active" id="btn-filtro-mes" style="border:none; background:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.1);">Por Mês</button>
+                <button class="btn btn-sm" id="btn-filtro-periodo" style="border:none; background:transparent; color:#64748b;">Por Período</button>
+              </div>
               <select id="painel-mes-select" class="select-clean" style="font-size:13px;min-height:34px;padding:4px 8px;"></select>
+              <div id="painel-periodo-custom" style="display:none; align-items:center; gap:8px;">
+                <input type="date" id="painel-data-ini" class="select-clean" style="font-size:13px; padding:4px 8px;">
+                <span style="font-size:12px; color:#64748b;">até</span>
+                <input type="date" id="painel-data-fim" class="select-clean" style="font-size:13px; padding:4px 8px;">
+              </div>
               <div id="painel-status"></div>
             </div>
             <div class="painel-hero-botoes" style="margin: 0; display: flex; gap: 6px; flex-wrap: wrap;">
@@ -158,7 +167,7 @@
       </div>
     </section>
 
-        <!-- ABA AGENDA -->
+    <!-- ABA AGENDA -->
     <section id="tab-agenda" class="tab-content">
       <div class="page-header" style="display:flex; justify-content:space-between; align-items:flex-end;">
         <div>
@@ -414,26 +423,25 @@
 
       <!-- SUBTAB MoM -->
       <div id="analise-painel-mom" class="subtab-content" style="display:none;">
-                <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; gap:16px; margin-bottom:24px;">
-          <div style="display:flex; align-items:center; gap:8px;">
-            <label style="font-size:12px; font-weight:600; color:var(--af-t2);">VENDEDOR:</label>
-            <select id="mom-vendedor" class="select-clean" style="min-width:180px;">
-              <option value="all">Todo o time</option>
-            </select>
+        <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:24px;">
+          <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">VENDEDOR:</label>
+              <select id="mom-vendedor" class="select-clean" style="min-width:180px;">
+                <option value="all">Todo o time</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; border-left:1px solid #eee; padding-left:16px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">CIDADE:</label>
+              <select id="mom-cidade" class="select-clean" style="min-width:180px;">
+                <option value="">Todas as cidades</option>
+              </select>
+            </div>
+            <div style="display:flex; align-items:center; gap:8px; border-left:1px solid #eee; padding-left:16px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">MÊS:</label>
+              <select id="mom-mes" class="select-clean" style="min-width:150px;"></select>
+            </div>
           </div>
-          <div style="display:flex; align-items:center; gap:8px; border-left:1px solid #eee; padding-left:16px;">
-            <label style="font-size:12px; font-weight:600; color:var(--af-t2);">CIDADE:</label>
-            <select id="mom-cidade" class="select-clean" style="min-width:180px;">
-              <option value="">Todas as cidades</option>
-            </select>
-          </div>
-          <div style="display:flex; align-items:center; gap:8px; border-left:1px solid #eee; padding-left:16px;">
-            <label style="font-size:12px; font-weight:600; color:var(--af-t2);">MÊS:</label>
-            <select id="mom-mes" class="select-clean" style="min-width:150px;"></select>
-          </div>
-        </div>
-
-        <!-- NOVO BOTÃO AQUI -->
           <button class="btn btn-sm" id="btn-relatorio-mom" style="background:var(--af-preto); color:#fff;">📄 Gerar Relatório (PDF)</button>
         </div>
 

@@ -29,6 +29,12 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
+html, body {
+  height: 100vh;
+  margin: 0;
+  overflow: hidden; /* Impede a rolagem na janela inteira */
+}
+
 body {
   font-family: var(--fonte-texto);
   background: var(--af-bg);
@@ -36,8 +42,6 @@ body {
   font-size: 13px;
   line-height: 1.5;
   display: flex;
-  height: 100vh;
-  overflow: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -45,11 +49,11 @@ body {
    SIDEBAR E NAVEGAÇÃO
    ============================================================ */
 
-.sidebar { width: 240px; background: var(--af-preto); color: #fff; display: flex; flex-direction: column; border-right: 1px solid #222; flex-shrink: 0; transition: transform 0.3s ease; z-index: 1000; }
+.sidebar { width: 240px; background: var(--af-preto); color: #fff; display: flex; flex-direction: column; border-right: 1px solid #222; flex-shrink: 0; transition: transform 0.3s ease; z-index: 1000; height: 100%; }
 .sidebar-header { padding: 24px 20px; }
 .brand-logo { font-size: 22px; font-weight: 800; letter-spacing: -0.04em; color: var(--af-vermelho); display: flex; flex-direction: column; line-height: 1; }
 .brand-logo span { font-size: 11px; font-weight: 500; color: #888; letter-spacing: 0; margin-top: 4px; }
-.sidebar-nav { display: flex; flex-direction: column; padding: 0 12px; gap: 4px; flex: 1; }
+.sidebar-nav { display: flex; flex-direction: column; padding: 0 12px; gap: 4px; flex: 1; overflow-y: auto; }
 .sidebar-nav button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; background: transparent; border: none; border-radius: 6px; color: #A3A3A3; font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.15s ease; font-family: inherit; text-align: left; }
 .sidebar-nav button:hover { background: #1A1A1A; color: #fff; }
 .sidebar-nav button.active { background: #222; color: #fff; font-weight: 600; }
@@ -63,20 +67,32 @@ body {
    MAIN WRAPPER & TOPBAR
    ============================================================ */
 
-.main-wrapper { flex: 1; display: flex; flex-direction: column; overflow: hidden; width: 100%; }
+.main-wrapper { 
+  flex: 1; 
+  display: flex; 
+  flex-direction: column; 
+  height: 100%; /* Ocupa a altura exata da tela */
+  overflow: hidden; 
+  min-width: 0;
+}
+
 .topbar { height: 60px; background: var(--af-bg-card); border-bottom: 1px solid var(--af-borda); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; flex-shrink: 0; }
 .topbar-filters { display: flex; gap: 12px; align-items: center; }
 .topbar-actions { display: flex; gap: 8px; }
 .mobile-menu-btn { display: none; background: none; border: none; font-size: 24px; cursor: pointer; color: var(--af-t1); padding: 0 8px; }
+
+/* A MÁGICA DA ROLAGEM ACONTECE AQUI */
 .content-area { 
   flex: 1; 
-  overflow-y: auto; 
+  overflow-y: scroll; /* Força a barra a aparecer sempre */
   overflow-x: hidden; 
   padding: 24px; 
   background: var(--af-bg); 
   width: 100%; 
-  min-height: 0; 
+  min-height: 0; /* Impede que o flexbox corte o conteúdo */
+  padding-bottom: 100px; /* Respiro extra no final */
 }
+
 .tab-content { display: none; animation: fadein 0.2s ease-in-out; width: 100%; }
 .tab-content.active { display: block; }
 @keyframes fadein { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -198,13 +214,12 @@ body {
 .modal.show { display: flex; }
 .modal-content { background: #fff; padding: 24px; border-radius: 8px; width: 100%; max-width: 500px; max-height: 90vh; overflow-y: auto; }
 
-/* Ajustes para a Ficha 1:1 no Desktop */
 .modal-ficha .modal-content {
   max-width: 1200px;
   padding: 0;
   display: flex;
   flex-direction: column;
-  height: 85vh;
+  height: 90vh;
   overflow: hidden;
 }
 
@@ -226,7 +241,6 @@ body {
   flex: 1;
 }
 
-/* Layout base da Ficha 1:1 (Desktop) */
 .ficha-grid-3col {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1fr;
@@ -297,27 +311,26 @@ body {
    ============================================================ */
 
 @media (max-width: 768px) {
-  body { flex-direction: column; overflow: auto; height: auto; padding-bottom: 0; }
+  html, body { height: auto; overflow: auto; } /* Libera a rolagem no mobile */
+  body { flex-direction: column; padding-bottom: 0; }
   
-  /* Sidebar */
-  .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 1000; transform: translateX(-100%); }
+  .sidebar { position: fixed; top: 0; bottom: 0; left: 0; z-index: 1000; transform: translateX(-100%); height: 100vh; }
   .sidebar.open { transform: translateX(0); box-shadow: 10px 0 30px rgba(0,0,0,0.2); }
   .mobile-menu-btn { display: block; }
   
-  /* Topbar */
+  .main-wrapper { height: auto; overflow: visible; }
+  .content-area { height: auto; overflow: visible; padding: 16px 12px; padding-bottom: 50px; }
+  
   .topbar { padding: 10px 16px; height: auto; flex-wrap: wrap; justify-content: flex-start; gap: 12px; }
   .topbar-filters { flex: 1; display: flex; flex-direction: column; gap: 8px; width: 100%; margin-top: 8px; }
   .topbar-filters select { width: 100%; max-width: none; }
   .topbar-actions { display: none; }
   
-  /* Layout */
-  .content-area { padding: 16px 12px; }
   .grid-kpis { grid-template-columns: 1fr !important; gap: 12px; width: 100%; }
   .kpi-card { width: 100%; padding: 16px; }
   .numero-grande { font-size: 34px !important; }
   .grid-meio { grid-template-columns: 1fr; }
   
-  /* Headers e Botões */
   .page-header { flex-direction: column; align-items: flex-start !important; gap: 12px; }
   .page-header > div { width: 100%; }
   .page-header h2 { font-size: 20px; }
@@ -330,123 +343,46 @@ body {
   .painel-hero-botoes { width: 100%; }
   .painel-hero-botoes .btn { width: 100%; }
   
-  /* Filtros */
   .filtros-bar { flex-direction: column; align-items: stretch; padding: 12px !important; }
   .filtros-bar input, .filtros-bar select { width: 100% !important; min-width: 0; }
   
-  /* Modais e Ficha 1:1 */
   .modal-form-grid { grid-template-columns: 1fr; }
   .ficha-kpi-row { flex-direction: column; }
   
-  .modal-ficha .modal-content {
-    height: 95vh !important;
-    overflow-y: auto !important;
-  }
-
-  .ficha-header {
-    padding: 16px;
-    flex-direction: column !important;
-    align-items: flex-start !important;
-    gap: 12px;
-  }
-
-  .ficha-header > div:last-child {
-    width: 100%;
-    display: flex;
-    justify-content: space-between;
-  }
-
+  .modal-ficha .modal-content { height: 95vh !important; overflow-y: auto !important; }
+  .ficha-header { padding: 16px; flex-direction: column !important; align-items: flex-start !important; gap: 12px; }
+  .ficha-header > div:last-child { width: 100%; display: flex; justify-content: space-between; }
   .ficha-header .btn { flex: 1; }
-
-  .ficha-body {
-    padding: 16px !important;
-    height: auto !important;
-    overflow: visible !important;
-  }
-
-  /* Transforma a grade em coluna única */
-  .ficha-grid-3col {
-    display: flex !important;
-    flex-direction: column;
-    gap: 24px;
-    height: auto !important;
-  }
-
-  .ficha-lista {
-    max-height: 250px;
-    overflow-y: auto;
-  }
+  .ficha-body { padding: 16px !important; height: auto !important; overflow: visible !important; }
+  .ficha-grid-3col { display: flex !important; flex-direction: column; gap: 24px; height: auto !important; }
+  .ficha-lista { max-height: 250px; overflow-y: auto; }
   
-  /* Tabelas em formato Card */
   .tabela-cockpit thead { display: none; }
   .tabela-cockpit, .tabela-cockpit tbody, .tabela-cockpit tr, .tabela-cockpit td { display: block; width: 100%; box-sizing: border-box; }
-  
-  .tabela-cockpit tr { 
-    margin-bottom: 16px; border: 1px solid var(--af-borda); border-radius: 8px; 
-    background: var(--af-bg-card); padding: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); 
-  }
-  
-  .tabela-cockpit td { 
-    padding: 10px 0; border: none; display: flex; justify-content: space-between; 
-    align-items: flex-start; text-align: right; border-bottom: 1px dashed var(--af-borda);
-    gap: 12px;
-  }
+  .tabela-cockpit tr { margin-bottom: 16px; border: 1px solid var(--af-borda); border-radius: 8px; background: var(--af-bg-card); padding: 16px; box-shadow: 0 2px 6px rgba(0,0,0,0.03); }
+  .tabela-cockpit td { padding: 10px 0; border: none; display: flex; justify-content: space-between; align-items: flex-start; text-align: right; border-bottom: 1px dashed var(--af-borda); gap: 12px; }
   .tabela-cockpit td:last-child { border-bottom: none; padding-bottom: 0; }
   .tabela-cockpit td:first-child { padding-top: 0; }
-  
-  .tabela-cockpit td::before { 
-    content: attr(data-label); font-weight: 700; color: var(--af-t3); 
-    font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em;
-    text-align: left; flex-shrink: 0; width: 100px; margin-right: 8px;
-  }
-  
+  .tabela-cockpit td::before { content: attr(data-label); font-weight: 700; color: var(--af-t3); font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; text-align: left; flex-shrink: 0; width: 100px; margin-right: 8px; }
   .tabela-cockpit td > * { text-align: right; word-break: break-word; }
   
-  /* CORREÇÃO DO RITMO SEMANAL NO MOBILE */
   #sem-tabs { display: flex !important; }
   .semana-desktop { display: none !important; }
   .semana-mobile { display: block; }
 
-  /* Ajuste Modo Foco */
   #agenda-modo-foco .card-painel { margin: 16px 0 !important; padding: 24px 16px !important; }
   #agenda-modo-foco h2 { font-size: 22px; word-break: break-word; }
-  
-  /* Ajuste Charts */
   .chart-wrap { height: 220px !important; }
 }
 
-/* Correção da quebra de linha nos números grandes */
-.kpi-value,
-.numero-grande {
-  white-space: nowrap !important;
-  font-size: clamp(22px, 2.5vw, 36px) !important;
-  letter-spacing: -0.04em !important;
-}
+.kpi-value, .numero-grande { white-space: nowrap !important; font-size: clamp(22px, 2.5vw, 36px) !important; letter-spacing: -0.04em !important; }
+@media (max-width: 768px) { .numero-grande { font-size: 30px !important; } .kpi-value { font-size: 24px !important; } }
 
-/* Ajuste específico para celular */
-@media (max-width: 768px) {
-  .numero-grande { font-size: 30px !important; }
-  .kpi-value { font-size: 24px !important; }
-}
 /* ============================================================
-   BARRAS DE ROLAGEM CUSTOMIZADAS (MAIS VISÍVEIS E BONITAS)
+   BARRAS DE ROLAGEM CUSTOMIZADAS (VISÍVEIS)
    ============================================================ */
 
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-
-::-webkit-scrollbar-track {
-  background: #F1F5F9; /* Cor de fundo clara */
-}
-
-::-webkit-scrollbar-thumb {
-  background: #CBD5E1; /* Cor da barra */
-  border-radius: 6px;
-  border: 2px solid #F1F5F9; /* Cria um espaço em volta da barra */
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: #94A3B8; /* Cor quando passa o mouse */
-}
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: #F1F5F9; }
+::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 6px; border: 2px solid #F1F5F9; }
+::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
