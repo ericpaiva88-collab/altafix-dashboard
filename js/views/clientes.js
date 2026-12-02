@@ -71,10 +71,7 @@ export function renderClientes() {
 
   const fBusca = document.getElementById('filtro-cliente-busca')?.value || '';
   const fBuscaLimpa = limparParaBusca(fBusca); 
-  
-  // AQUI ESTÁ A ALTERAÇÃO: Removemos o "|| ui.modoVendedor" para a aba Clientes ser sempre global
   const fVend = selVend?.value || ''; 
-  
   const fCidade = selCidade?.value || ''; 
   const hj = isoDate(new Date());
 
@@ -204,10 +201,17 @@ export function renderClientes() {
     else if (c.statusMom === 'queda') varBadge = `<span style="color:var(--af-vermelho); font-weight:600; font-size:12px;">▼ -${fmtBRL(Math.abs(c.delta))}</span>`;
 
     let tel = obterTelefoneCliente(c.nome);
-    let nomeVendedor = v ? v.nome : '';
     
-    // BOTOES DE ACAO
-    let btnZap = `<button class="btn btn-sm" style="background:${tel ? '#25D366' : '#e2e8f0'};color:${tel ? '#fff' : '#94a3b8'};border-color:${tel ? '#25D366' : '#cbd5e1'};" onclick="event.stopPropagation(); ${tel ? `window._abrirWhatsApp('${tel}', '${escapeHtml(c.nome)}', '${escapeHtml(nomeVendedor)}')` : `toast('⚠ Cliente sem telefone.')`}">💬</button>`;
+    // REGRA NOVA DO WHATSAPP: Usa o Modo Vendedor se estiver ativo, senão usa o vendedor do cliente
+    let nomeVendedorZap = '';
+    if (ui.modoVendedor) {
+       const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+       if (vModo) nomeVendedorZap = vModo.nome;
+    } else {
+       nomeVendedorZap = v ? v.nome : '';
+    }
+
+    let btnZap = `<button class="btn btn-sm" style="background:${tel ? '#25D366' : '#e2e8f0'};color:${tel ? '#fff' : '#94a3b8'};border-color:${tel ? '#25D366' : '#cbd5e1'};" onclick="event.stopPropagation(); ${tel ? `window._abrirWhatsApp('${tel}', '${escapeHtml(c.nome)}', '${escapeHtml(nomeVendedorZap)}')` : `toast('⚠ Cliente sem telefone.')`}">💬</button>`;
     
     let btnLigar = `<button class="btn btn-sm" style="background:var(--af-preto); color:#fff; border-color:var(--af-preto);" onclick="event.stopPropagation(); window._agendarCliente('${escapeHtml(c.nome)}', '${c.codigo || ''}', '${escapeHtml(c.cidade || '')}', '${c.uf || 'PA'}', '${tel || ''}', '${c.vendedor || ''}')">📞 Ligar</button>`;
 

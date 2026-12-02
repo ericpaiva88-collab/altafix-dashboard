@@ -142,7 +142,14 @@ function renderModoListaView() {
     const tel = obterTelefoneCliente(f);
     let btnZap = '';
     if (tel) {
-      btnZap = `<button class="btn btn-sm" style="background:#25D366; color:#fff; border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(f.cliente)}', '${escapeHtml(f.vendedor)}')">💬 Zap</button>`;
+      // REGRA NOVA DO WHATSAPP NA AGENDA
+      let nomeVendedorZap = f.vendedor;
+      if (ui.modoVendedor) {
+         const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+         if (vModo) nomeVendedorZap = vModo.nome;
+      }
+
+      btnZap = `<button class="btn btn-sm" style="background:#25D366; color:#fff; border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(f.cliente)}', '${escapeHtml(nomeVendedorZap)}')">💬 Zap</button>`;
     } else {
       btnZap = `<button class="btn btn-sm" style="background:#e2e8f0; color:#94a3b8; border-color:#cbd5e1;" onclick="event.stopPropagation(); toast('⚠ Cliente sem telefone. Clique em Ligar para cadastrar.')">💬 Zap</button>`;
     }
@@ -224,7 +231,13 @@ function renderModoFocoView() {
 
   const item = focoFila[focoIndex];
   const telefone = obterTelefoneCliente(item);
-  const nomeVendedor = item.vendedor !== '—' ? item.vendedor : '';
+  
+  // REGRA NOVA DO WHATSAPP NO MODO FOCO
+  let nomeVendedorZap = item.vendedor !== '—' ? item.vendedor : '';
+  if (ui.modoVendedor) {
+     const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+     if (vModo) nomeVendedorZap = vModo.nome;
+  }
   
   const codCidade = `<div style="font-size:14px; color:#888; margin-top:4px;">${item.codigo ? `[${item.codigo}] ` : ''}${item.cidade ? item.cidade : ''}</div>`;
 
@@ -267,7 +280,7 @@ function renderModoFocoView() {
       btnWhats.style.display = 'block';
       btnWhats.style.opacity = '1';
       btnWhats.innerHTML = '💬 WhatsApp';
-      btnWhats.onclick = () => abrirWhatsApp(telefone, item.cliente, nomeVendedor);
+      btnWhats.onclick = () => abrirWhatsApp(telefone, item.cliente, nomeVendedorZap);
     } else {
       btnWhats.style.display = 'block';
       btnWhats.style.opacity = '0.5';
@@ -300,12 +313,9 @@ function gerarFila(fBusca, fTipo, fVend) {
 
   let ligs = (state.ligacoes || []).filter(l => filialNoEscopo(l.filialId, ui.escopoAtual));
   
-  // Ordena pelas mais recentes para garantir que a ação mais nova prevaleça
   ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
 
-  // 1. Processa as ligações (Retornos agendados)
   ligs.forEach(l => {
-    // A CHAVE ÚNICA AGORA É O CÓDIGO DO CLIENTE. SE NÃO TIVER, USA O NOME.
     const chave = l.codigo ? 'cod_' + String(l.codigo).trim() : 'nome_' + normalizarNomeCliente(l.empresa || '');
     if (vistos[chave]) return;
     vistos[chave] = true; 
@@ -315,14 +325,11 @@ function gerarFila(fBusca, fTipo, fVend) {
     if (l.proximo <= hj) {
       const atrasado = l.proximo < hj;
       const v = state.vendedores.find(x => x.id === l.vendedor);
-      
-      // Busca o cliente no banco para pegar o nome bonito e o valor
       const cli = state.clientes.find(c => 
         (l.codigo && c.codigo === l.codigo) || 
         (normalizarNomeCliente(c.nome) === normalizarNomeCliente(l.empresa))
       );
       
-      // Se o cliente comprou depois da data agendada, ignora esse retorno!
       if (cli && cli.ultimaCompra && cli.ultimaCompra >= l.proximo) {
           return;
       }
@@ -332,7 +339,7 @@ function gerarFila(fBusca, fTipo, fVend) {
         tipo: atrasado ? 'atrasados' : 'hoje',
         tipoLabel: atrasado ? 'Retorno Atrasado' : 'Retorno Hoje',
         tipoBadge: atrasado ? 'danger' : 'warn',
-        cliente: cli ? cli.nome : l.empresa, // Usa o nome do banco se achar
+        cliente: cli ? cli.nome : l.empresa,
         codigo: l.codigo || (cli ? cli.codigo : ''),
         cidade: l.cidade || (cli ? cli.cidade : ''),
         contexto: atrasado ? `Agendado para ${l.proximo.split('-').reverse().join('/')} (${diffDias(l.proximo, hj)}d atrás)` : 'Agendado para hoje',
@@ -346,14 +353,12 @@ function gerarFila(fBusca, fTipo, fVend) {
     }
   });
 
-  // 2. Processa clientes por ciclo de recompra
   let clientes = state.clientes.filter(c => filialNoEscopo(c.filialId, ui.escopoAtual));
 
   clientes.forEach(c => {
     if (!c.ultimaCompra || !c.numCompras || c.numCompras < 2) return;
     if (c.valorMedioMensal < 100) return; 
 
-    // A CHAVE AQUI TAMBÉM VIRA O CÓDIGO
     const chave = c.codigo ? 'cod_' + String(c.codigo).trim() : 'nome_' + normalizarNomeCliente(c.nome);
     if (vistos[chave]) return;
     vistos[chave] = true;
@@ -363,7 +368,6 @@ function gerarFila(fBusca, fTipo, fVend) {
     const fator = dias / ciclo; 
     const v = state.vendedores.find(x => x.id === c.vendedor);
 
-    // Só aparece se já passou de 80% do ciclo de compra dele
     if (fator < 0.8) return; 
 
     let tipo = 'recompra';

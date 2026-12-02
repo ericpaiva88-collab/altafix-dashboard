@@ -1,40 +1,46 @@
 // ============================================================
-// views/painel.js — Cockpit Comercial
+// views/painel.js — Cockpit Comercial (Mês e Período)
 // ============================================================
 
 import { state, ui } from '../state.js';
 import { fmtBRL, fmtPct, escapeHtml, isoDate, inicioSemana, diffDias, copiarTexto, abrirWhatsApp, normalizarNomeCliente } from '../utils.js';
 import {
-  mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor
+  mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor, calcPeriodo, calcVendedorPeriodo, ehDiaUtil
 } from '../calc.js';
 
 export function renderPainel() {
-  const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const modo = ui.cockpitModo || 'mes';
+  const btnMes = document.getElementById('btn-filtro-mes');
+  const btnPeriodo = document.getElementById('btn-filtro-periodo');
   const selMes = document.getElementById('painel-mes-select');
-
-  if (selMes) {
-    let mesesComDados = new Set();
-    state.lancamentos.forEach(l => { if (l.data) mesesComDados.add(l.data.slice(0, 7)); });
+  const divPeriodo = document.getElementById('painel-periodo-custom');
+  
+  if (modo === 'mes') {
+    if (btnMes) { btnMes.style.background = '#fff'; btnMes.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnMes.style.color = 'var(--af-t1)'; }
+    if (btnPeriodo) { btnPeriodo.style.background = 'transparent'; btnPeriodo.style.boxShadow = 'none'; btnPeriodo.style.color = 'var(--af-t3)'; }
+    if (selMes) selMes.style.display = 'block';
+    if (divPeriodo) divPeriodo.style.display = 'none';
     
-    // Adiciona o mês atual à lista, mesmo que não tenha dados
-    const hj = new Date();
-    const mesAtualKey = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0');
-    mesesComDados.add(mesAtualKey);
-
-    const listaMeses = Array.from(mesesComDados).sort().reverse();
-
-    // Se não tem mês selecionado, ou se ele não existe mais, seleciona o mês atual
-    if (!ui.mesPainelSelecionado || !listaMeses.includes(ui.mesPainelSelecionado)) {
-      ui.mesPainelSelecionado = mesAtualKey;
-    }
-
-    selMes.innerHTML = listaMeses.map(m => {
-      const p = m.split('-');
-      return `<option value="${m}">${meses[parseInt(p[1]) - 1].slice(0, 3)}/${p[0]}</option>`;
-    }).join('');
-    selMes.value = ui.mesPainelSelecionado;
+    renderPainelMes();
+  } else {
+    if (btnPeriodo) { btnPeriodo.style.background = '#fff'; btnPeriodo.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnPeriodo.style.color = 'var(--af-t1)'; }
+    if (btnMes) { btnMes.style.background = 'transparent'; btnMes.style.boxShadow = 'none'; btnMes.style.color = 'var(--af-t3)'; }
+    if (selMes) selMes.style.display = 'none';
+    if (divPeriodo) divPeriodo.style.display = 'flex';
+    
+    if (!ui.cockpitDataIni) { const d = new Date(); d.setDate(1); ui.cockpitDataIni = isoDate(d); }
+    if (!ui.cockpitDataFim) { ui.cockpitDataFim = isoDate(new Date()); }
+    
+    const elIni = document.getElementById('painel-data-ini');
+    const elFim = document.getElementById('painel-data-fim');
+    if (elIni) elIni.value = ui.cockpitDataIni;
+    if (elFim) elFim.value = ui.cockpitDataFim;
+    
+    renderPainelPeriodo(ui.cockpitDataIni, ui.cockpitDataFim);
   }
+}
 
+function renderPainelMes() {
   const ref = mesRefAtual(ui.escopoAtual);
   const a = ref.ano, m = ref.mes;
 
@@ -47,13 +53,6 @@ export function renderPainel() {
   if (vendedorFoco) f = calcVendedor(vendedorFoco, a, m);
   else f = calcFilial(a, m, ui.escopoAtual);
 
-  const tituloEl = document.getElementById('painel-titulo');
-  if (tituloEl) {
-    tituloEl.textContent = isModoVendedor 
-      ? `Alta Fix — ${vendedorFoco.nome} · ${meses[m]}/${a}`
-      : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${meses[m]}/${a}`;
-  }
-
   const faturado = isModoVendedor ? f.faturado : f.faturadoTotal;
   const meta = isModoVendedor ? f.meta : f.metaTotal;
   const falta = isModoVendedor ? Math.max(0, meta - faturado) : f.falta;
@@ -62,6 +61,34 @@ export function renderPainel() {
   const pctMeta = meta > 0 ? (faturado / meta) * 100 : 0;
   const diasFaltam = f.diasFaltam;
   let status = f.status;
+
+  const tituloEl = document.getElementById('painel-titulo');
+  if (tituloEl) {
+    const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+    tituloEl.textContent = isModoVendedor 
+      ? `Alta Fix — ${vendedorFoco.nome} · ${meses[m]}/${a}`
+      : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${meses[m]}/${a}`;
+  }
+
+  // Atualiza os cards e restaura os títulos (caso venha do modo Período)
+  const elFalta = document.getElementById('painel-falta');
+  if (elFalta) {
+    elFalta.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>FALTA</span>';
+    elFalta.innerHTML = fmtBRL(falta);
+  }
+  
+  const elProj = document.getElementById('painel-projecao');
+  if (elProj) {
+    elProj.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>PROJEÇÃO</span>';
+    elProj.innerHTML = fmtBRL(projecao);
+  }
+  
+  const elDia = document.getElementById('painel-precisadia');
+  if (elDia) {
+    elDia.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>PRECISA / DIA</span>';
+    elDia.closest('.kpi-card').querySelector('.kpi-hint').innerHTML = 'Para bater a meta no prazo';
+    elDia.innerHTML = fmtBRL(porDia);
+  }
 
   const numPct = document.getElementById('painel-pct');
   if (numPct) numPct.innerHTML = fmtBRL(faturado);
@@ -82,15 +109,9 @@ export function renderPainel() {
   const infoEl = document.getElementById('painel-dias-info');
   if (infoEl) infoEl.innerHTML = `Meta: <strong>${fmtBRL(meta)}</strong> · Faltam ${diasFaltam} dias úteis`;
 
-  const faltaEl = document.getElementById('painel-falta');
-  if (faltaEl) faltaEl.innerHTML = fmtBRL(falta);
-  
   const faltaHint = document.getElementById('painel-falta-hint');
   if (faltaHint) faltaHint.innerHTML = falta > 0 ? `Faltam ${fmtPct(100 - pctMeta, 1)} para a meta` : 'Meta atingida! 🎉';
 
-  const projEl = document.getElementById('painel-projecao');
-  if (projEl) projEl.innerHTML = fmtBRL(projecao);
-  
   const projHint = document.getElementById('painel-projecao-hint');
   if (projHint) {
     projHint.innerHTML = projecao >= meta
@@ -98,27 +119,113 @@ export function renderPainel() {
       : '<span style="color:var(--af-vermelho)">Projeção abaixo da meta</span>';
   }
 
-  const diaEl = document.getElementById('painel-precisadia');
-  if (diaEl) diaEl.innerHTML = fmtBRL(porDia);
-  
-  renderGraficoAcumulado(a, m, meta, isModoVendedor ? vendedorFoco.id : null);
+  renderGraficoMes(a, m, meta, isModoVendedor ? vendedorFoco.id : null);
   
   const cardEquipe = document.getElementById('painel-equipe-container')?.closest('.card-painel');
   if (cardEquipe) {
     if (isModoVendedor) cardEquipe.style.display = 'none';
     else {
       cardEquipe.style.display = 'block';
-      renderTabelaEquipe(a, m, f);
+      renderTabelaEquipeMes(a, m, f);
     }
+  }
+
+  const tbodyEquipe = document.getElementById('painel-equipe-container');
+  if (tbodyEquipe) {
+    const thead = tbodyEquipe.closest('table').querySelector('thead');
+    thead.innerHTML = `<tr><th>VENDEDOR</th><th class="num">FATURADO</th><th>% DA META</th><th class="num">PROJEÇÃO</th><th class="num">PRECISA/DIA</th><th class="num">TICKET</th><th>STATUS</th></tr>`;
   }
 
   renderSemana();
   renderAtencaoAgora(a, m, vendedorFoco, f);
 }
 
+function renderPainelPeriodo(dataIni, dataFim) {
+  const isModoVendedor = !!ui.modoVendedor;
+  let vendedorFoco = null;
+  let f = null;
+
+  if (isModoVendedor) vendedorFoco = state.vendedores.find(v => v.id === ui.modoVendedor);
+
+  if (vendedorFoco) {
+    const calc = calcVendedorPeriodo(vendedorFoco, dataIni, dataFim);
+    f = { faturadoTotal: calc.faturado, pedidosTotal: calc.pedidos, ticketMedio: calc.ticket, dados: [calc] };
+    let du = 0;
+    let d = new Date(dataIni + 'T12:00:00'); const fEnd = new Date(dataFim + 'T12:00:00');
+    while (d <= fEnd) { if (ehDiaUtil(d.getFullYear(), d.getMonth(), d.getDate())) du++; d.setDate(d.getDate() + 1); }
+    f.diasUteisTotal = du;
+  } else {
+    f = calcPeriodo(dataIni, dataFim, ui.escopoAtual);
+  }
+
+  const tituloEl = document.getElementById('painel-titulo');
+  if (tituloEl) {
+    const dataIniFmt = dataIni.split('-').reverse().join('/');
+    const dataFimFmt = dataFim.split('-').reverse().join('/');
+    tituloEl.textContent = isModoVendedor 
+      ? `Alta Fix — ${vendedorFoco.nome} · ${dataIniFmt} a ${dataFimFmt}`
+      : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${dataIniFmt} a ${dataFimFmt}`;
+  }
+
+  const faturado = f.faturadoTotal;
+  const pedidos = f.pedidosTotal;
+  const tk = f.ticketMedio;
+  const du = f.diasUteisTotal;
+  const mediaDia = du > 0 ? faturado / du : 0;
+
+  const numPct = document.getElementById('painel-pct');
+  if (numPct) numPct.innerHTML = fmtBRL(faturado);
+
+  const stEl = document.getElementById('painel-status');
+  if (stEl) stEl.innerHTML = '<span class="badge neutral">Período</span>';
+  
+  const barra = document.getElementById('painel-barra').firstElementChild;
+  if (barra) barra.style.width = '0%';
+
+  const infoEl = document.getElementById('painel-dias-info');
+  if (infoEl) infoEl.innerHTML = `${pedidos} pedidos · ${du} dias úteis no período`;
+
+  const elFalta = document.getElementById('painel-falta');
+  if (elFalta) {
+    elFalta.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>PEDIDOS</span>';
+    elFalta.innerHTML = pedidos;
+  }
+  const faltaHint = document.getElementById('painel-falta-hint');
+  if (faltaHint) faltaHint.innerHTML = 'Pedidos realizados';
+
+  const elProj = document.getElementById('painel-projecao');
+  if (elProj) {
+    elProj.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>TICKET MÉDIO</span>';
+    elProj.innerHTML = fmtBRL(tk);
+  }
+  const projHint = document.getElementById('painel-projecao-hint');
+  if (projHint) projHint.innerHTML = 'Valor médio por pedido';
+
+  const elDia = document.getElementById('painel-precisadia');
+  if (elDia) {
+    elDia.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>MÉDIA / DIA ÚTIL</span>';
+    elDia.closest('.kpi-card').querySelector('.kpi-hint').innerHTML = 'Faturamento por dia útil';
+    elDia.innerHTML = fmtBRL(mediaDia);
+  }
+
+  renderGraficoPeriodo(dataIni, dataFim, isModoVendedor ? vendedorFoco.id : null);
+
+  const cardEquipe = document.getElementById('painel-equipe-container')?.closest('.card-painel');
+  if (cardEquipe) {
+    if (isModoVendedor) cardEquipe.style.display = 'none';
+    else {
+      cardEquipe.style.display = 'block';
+      renderTabelaEquipePeriodo(f.dados, faturado, du);
+    }
+  }
+  
+  const atencaoEl = document.getElementById('painel-acoes-container');
+  if (atencaoEl) atencaoEl.innerHTML = '<div style="padding:32px; text-align:center; color:#888;">O radar de atenção é baseado no mês atual.</div>';
+}
+
 let chartMetaInstance = null;
 
-function renderGraficoAcumulado(a, m, meta, vendedorId) {
+function renderGraficoMes(a, m, meta, vendedorId) {
   const ctx = document.getElementById('chart-meta-cockpit');
   if (!ctx || typeof Chart === 'undefined') return;
   if (chartMetaInstance) chartMetaInstance.destroy();
@@ -187,6 +294,54 @@ function renderGraficoAcumulado(a, m, meta, vendedorId) {
       }
     },
     plugins: [linhaHojePlugin]
+  });
+}
+
+function renderGraficoPeriodo(dataIni, dataFim, vendedorId) {
+  const ctx = document.getElementById('chart-meta-cockpit');
+  if (!ctx || typeof Chart === 'undefined') return;
+  if (chartMetaInstance) chartMetaInstance.destroy();
+
+  const labels = [], dataRealizado = [];
+  let acumulado = 0;
+  
+  let d = new Date(dataIni + 'T12:00:00');
+  const f = new Date(dataFim + 'T12:00:00');
+  
+  const valoresPorDia = {};
+  state.lancamentos.forEach(l => {
+    if (l.data >= dataIni && l.data <= dataFim) {
+        if (vendedorId && l.vendedor !== vendedorId) return;
+        if (!filialNoEscopo(l.filialId, ui.escopoAtual)) return;
+        valoresPorDia[l.data] = (valoresPorDia[l.data] || 0) + (l.valor || 0);
+    }
+  });
+
+  while (d <= f) {
+    const iso = isoDate(d);
+    labels.push(iso.slice(8, 10) + '/' + iso.slice(5, 7));
+    acumulado += (valoresPorDia[iso] || 0);
+    dataRealizado.push(acumulado);
+    d.setDate(d.getDate() + 1);
+  }
+
+  chartMetaInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Realizado', data: dataRealizado, borderColor: '#0B0B0B', backgroundColor: 'rgba(11,11,11,0.05)', borderWidth: 2, pointRadius: 0, fill: true, tension: 0.1 }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + fmtBRL(c.parsed.y) } } },
+      scales: {
+        x: { grid: { display: false }, ticks: { color: '#888', font: { size: 10 } } },
+        y: { beginAtZero: true, grid: { color: '#f0f0f0' }, ticks: { color: '#888', font: { size: 10 }, callback: v => 'R$ ' + (v/1000).toFixed(0) + 'k' } }
+      }
+    }
   });
 }
 
@@ -302,7 +457,7 @@ export function renderSemana() {
   if (semMobile) semMobile.innerHTML = hh;
 }
 
-function renderTabelaEquipe(a, m, f) {
+function renderTabelaEquipeMes(a, m, f) {
   const tbody = document.getElementById('painel-equipe-container');
   if (!tbody) return;
 
@@ -349,6 +504,47 @@ function renderTabelaEquipe(a, m, f) {
   }).join('');
 }
 
+function renderTabelaEquipePeriodo(dados, totalFat, du) {
+  const tbody = document.getElementById('painel-equipe-container');
+  if (!tbody) return;
+
+  let vendedores = dados.filter(d => d.vendedor.papel === 'vendedor' || d.vendedor.papel === 'diretor');
+  vendedores.sort((x, y) => y.faturado - x.faturado);
+
+  if(vendedores.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:20px; color:#888;">Nenhum vendedor com dados no período.</td></tr>';
+    return;
+  }
+
+  const thead = tbody.closest('table').querySelector('thead');
+  thead.innerHTML = `<tr>
+    <th>VENDEDOR</th>
+    <th class="num">FATURADO</th>
+    <th class="num">% PART.</th>
+    <th class="num">PEDIDOS</th>
+    <th class="num">TICKET MÉDIO</th>
+    <th class="num">MÉDIA / DIA</th>
+    <th>STATUS</th>
+  </tr>`;
+
+  tbody.innerHTML = vendedores.map(d => {
+    const pctPart = totalFat > 0 ? (d.faturado / totalFat) * 100 : 0;
+    const mediaDia = du > 0 ? d.faturado / du : 0;
+    
+    return `
+      <tr>
+        <td data-label="Vendedor"><strong>${escapeHtml(d.vendedor.nome)}</strong></td>
+        <td class="num" data-label="Faturado">${fmtBRL(d.faturado)}</td>
+        <td class="num" data-label="% Part.">${pctPart.toFixed(1)}%</td>
+        <td class="num" data-label="Pedidos">${d.pedidos}</td>
+        <td class="num" data-label="Ticket">${fmtBRL(d.ticket)}</td>
+        <td class="num" data-label="Média/Dia">${fmtBRL(mediaDia)}</td>
+        <td>—</td>
+      </tr>
+    `;
+  }).join('');
+}
+
 function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
   const el = document.getElementById('painel-acoes-container');
   if (!el) return;
@@ -384,11 +580,18 @@ function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
       botoes = `<button class="btn btn-sm" onclick="event.stopPropagation(); window._abrirFichaVendedor('${al.vendedorId}')">Ver Ficha</button>`;
     } else if (al.tipo === 'cliente' && al.clienteObj) {
       const tel = obterTelefoneCliente(al.clienteObj.nome);
-      const vendedorResp = state.vendedores.find(x => x.id === al.clienteObj.vendedor);
-      const nomeVendedor = vendedorResp ? vendedorResp.nome : '';
+      
+      let nomeVendedorZap = '';
+      if (ui.modoVendedor) {
+         const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+         if (vModo) nomeVendedorZap = vModo.nome;
+      } else {
+         const vendedorResp = state.vendedores.find(x => x.id === al.clienteObj.vendedor);
+         if (vendedorResp) nomeVendedorZap = vendedorResp.nome;
+      }
       
       if (tel) {
-        botoes += `<button class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(al.clienteObj.nome)}', '${escapeHtml(nomeVendedor)}')">💬 Zap</button>`;
+        botoes += `<button class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(al.clienteObj.nome)}', '${escapeHtml(nomeVendedorZap)}')">💬 Zap</button>`;
       }
       botoes += `<button class="btn btn-sm" onclick="event.stopPropagation(); window._abrirModalLigacao(null, { empresa: '${escapeHtml(al.clienteObj.nome)}', cidade: '${escapeHtml(al.clienteObj.cidade)}', estado: '${escapeHtml(al.clienteObj.uf)}', vendedor: '${al.clienteObj.vendedor}' })">Ligar</button>`;
     }

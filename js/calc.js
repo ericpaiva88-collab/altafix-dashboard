@@ -171,7 +171,6 @@ export function calcVendedor(v, a, m, lancsBase) {
   const re = meta > 0 ? meta * (diasDecorridos / du) : 0;
   const md = (df > 0 && meta > 0) ? (meta - fat) / df : 0;
   
-  // CORREÇÃO DA PROJEÇÃO AQUI
   let pr = fat;
   if (df > 0 && diasDecorridos > 0) {
     pr = (fat / diasDecorridos) * du;
@@ -218,7 +217,6 @@ export function calcFilial(a, m, escopoAtual) {
 
   const re = mt > 0 ? mt * (diasDecorridos / du) : 0;
   
-  // CORREÇÃO DA PROJEÇÃO AQUI
   let pr = ft;
   if (df > 0 && diasDecorridos > 0) {
     pr = (ft / diasDecorridos) * du;
@@ -236,6 +234,61 @@ export function calcFilial(a, m, escopoAtual) {
     status: ftComMeta >= re ? 'ACIMA' : 'ABAIXO'
   };
 }
+
+// ============================================================
+// FUNÇÕES DO MODO PERÍODO (NOVAS)
+// ============================================================
+
+export function calcVendedorPeriodo(v, dataIni, dataFim, base) {
+  const lancs = base || state.lancamentos;
+  let fat = 0, ped = 0;
+  for (let i = 0; i < lancs.length; i++) {
+    const l = lancs[i];
+    if (l.vendedor === v.id && l.data >= dataIni && l.data <= dataFim) {
+      fat += (l.valor || 0); ped += (l.pedidos || 0);
+    }
+  }
+  const tk = ped > 0 ? fat / ped : 0;
+  return { vendedor: v, faturado: fat, pedidos: ped, ticket: tk };
+}
+
+export function calcPeriodo(dataIni, dataFim, escopoAtual) {
+  if (!dataIni || !dataFim) return null;
+  
+  const lancsFiltrados = lancamentosNoEscopo(escopoAtual).filter(l => l.data >= dataIni && l.data <= dataFim);
+  
+  const at = vendedoresNoEscopo(escopoAtual).filter(v => {
+    if (v.papel === 'administrativo') return false;
+    if (v.ativo) return true;
+    return lancsFiltrados.some(l => l.vendedor === v.id);
+  });
+
+  const dados = at.map(v => calcVendedorPeriodo(v, dataIni, dataFim, lancsFiltrados));
+  
+  const ft = dados.reduce((s, d) => s + d.faturado, 0);
+  const pt = dados.reduce((s, d) => s + d.pedidos, 0);
+  const tk = pt > 0 ? ft / pt : 0;
+  
+  let du = 0;
+  let d = new Date(dataIni + 'T12:00:00');
+  const f = new Date(dataFim + 'T12:00:00');
+  while (d <= f) {
+    if (ehDiaUtil(d.getFullYear(), d.getMonth(), d.getDate())) du++;
+    d.setDate(d.getDate() + 1);
+  }
+
+  return {
+    dados,
+    faturadoTotal: ft,
+    pedidosTotal: pt,
+    ticketMedio: tk,
+    diasUteisTotal: du
+  };
+}
+
+// ============================================================
+// OUTRAS FUNÇÕES DE APOIO
+// ============================================================
 
 export function mesclarCliente(ant, novo) {
   ant.valorTotal = (ant.valorTotal || 0) + (novo.valorTotal || 0);
