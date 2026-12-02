@@ -571,33 +571,49 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     };
   });
 
-  const existentesComContato = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
-  const mapContatos = {};
-  (existentesComContato.data || []).forEach(c => {
-     if (c.cnpj || c.telefone || c.cidade || c.codigo) {
-        mapContatos[c.nome] = { cnpj: c.cnpj, telefone: c.telefone, cidade: c.cidade, codigo: c.codigo };
-     }
+  // =================================================================
+  // AQUI ESTÁ A CORREÇÃO DEFINITIVA: UPSERT EM VEZ DE DELETE + INSERT
+  // =================================================================
+  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
+  const mapExistentes = {};
+  (existentes.data || []).forEach(c => {
+     mapExistentes[normalizarNomeCliente(c.nome)] = c;
   });
-
-  payloadFinal.forEach(p => {
-     if (mapContatos[p.nome]) {
-        p.cnpj = mapContatos[p.nome].cnpj;
-        p.telefone = mapContatos[p.nome].telefone;
-        if (mapContatos[p.nome].cidade) p.cidade = mapContatos[p.nome].cidade;
-        if (mapContatos[p.nome].codigo) p.codigo = mapContatos[p.nome].codigo;
-     }
-  });
-
-  const delCli = await session.sb.from('clientes').delete().eq('filial_id', filialId);
-  if (delCli.error) throw new Error('clientes delete: ' + delCli.error.message);
 
   let total = 0;
-  for (let i = 0; i < payloadFinal.length; i += 500) {
-    const chunk = payloadFinal.slice(i, i + 500);
+  const paraInserir = [];
+  const paraAtualizar = [];
+
+  payloadFinal.forEach(p => {
+     const norm = normalizarNomeCliente(p.nome);
+     const target = mapExistentes[norm];
+     if (target) {
+        p.id = target.id;
+        // Preserva CNPJ, telefone, cidade e código se não vierem na planilha de vendas
+        p.cnpj = p.cnpj || target.cnpj;
+        p.telefone = p.telefone || target.telefone;
+        p.cidade = p.cidade || target.cidade;
+        p.codigo = p.codigo || target.codigo;
+        paraAtualizar.push(p);
+     } else {
+        paraInserir.push(p);
+     }
+  });
+
+  for (const p of paraAtualizar) {
+     const { id, filial_id, nome, ...updates } = p;
+     const r = await session.sb.from('clientes').update(updates).eq('id', id);
+     if (r.error) console.warn('Erro update cliente', r.error);
+     total++;
+  }
+
+  for (let i = 0; i < paraInserir.length; i += 500) {
+    const chunk = paraInserir.slice(i, i + 500);
     const r = await session.sb.from('clientes').insert(chunk);
     if (r.error) throw new Error('clientes insert: ' + r.error.message);
     total += chunk.length;
   }
+
   return total;
 }
 
