@@ -2,7 +2,7 @@
 // views/painel.js — Cockpit Comercial (Mês e Período)
 // ============================================================
 
-import { state, ui } from '../state.js';
+import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
 import { fmtBRL, fmtPct, escapeHtml, isoDate, inicioSemana, diffDias, copiarTexto, abrirWhatsApp, normalizarNomeCliente } from '../utils.js';
 import {
   mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor, calcPeriodo, calcVendedorPeriodo, ehDiaUtil
@@ -581,8 +581,11 @@ function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
     } else if (al.tipo === 'cliente' && al.clienteObj) {
       const tel = obterTelefoneCliente(al.clienteObj.nome);
       
+      // LÓGICA DEFINITIVA DO WHATSAPP
       let nomeVendedorZap = '';
-      if (ui.modoVendedor) {
+      if (session.vendedor && session.vendedor.papel !== 'diretor') {
+         nomeVendedorZap = session.vendedor.nome;
+      } else if (ui.modoVendedor) {
          const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
          if (vModo) nomeVendedorZap = vModo.nome;
       } else {

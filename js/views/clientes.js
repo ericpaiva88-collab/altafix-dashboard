@@ -2,7 +2,7 @@
 // views/clientes.js — CRM Visual (Visão Global do Gestor)
 // ============================================================
 
-import { state, ui } from '../state.js';
+import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
 import { fmtBRL, escapeHtml, diffDias, normalizarNomeCliente, abrirWhatsApp, isoDate, toast } from '../utils.js';
 import { clientesNoEscopo } from '../calc.js';
 import { imprimirHTML } from './painel.js';
@@ -27,7 +27,6 @@ export function renderClientes() {
   const countEl = document.getElementById('clientes-count');
   if (!tbody) return;
 
-  // Popula filtros
   const selVend = document.getElementById('filtro-cliente-vend');
   if (selVend && selVend.options.length <= 1) {
     let opts = '<option value="">Todos vendedores</option>';
@@ -202,9 +201,11 @@ export function renderClientes() {
 
     let tel = obterTelefoneCliente(c.nome);
     
-    // REGRA NOVA DO WHATSAPP: Usa o Modo Vendedor se estiver ativo, senão usa o vendedor do cliente
+    // LÓGICA DEFINITIVA DO WHATSAPP
     let nomeVendedorZap = '';
-    if (ui.modoVendedor) {
+    if (session.vendedor && session.vendedor.papel !== 'diretor') {
+       nomeVendedorZap = session.vendedor.nome;
+    } else if (ui.modoVendedor) {
        const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
        if (vModo) nomeVendedorZap = vModo.nome;
     } else {

@@ -2,7 +2,7 @@
 // views/agenda.js — Fila de Trabalho (Lista + Modo Foco)
 // ============================================================
 
-import { state, ui } from '../state.js';
+import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
 import { fmtBRL, escapeHtml, isoDate, diffDias, normalizarNomeCliente, abrirWhatsApp, toast } from '../utils.js';
 import { filialNoEscopo } from '../calc.js';
 import { imprimirHTML } from './painel.js';
@@ -141,14 +141,17 @@ function renderModoListaView() {
   tbody.innerHTML = focoFila.map(f => {
     const tel = obterTelefoneCliente(f);
     let btnZap = '';
-    if (tel) {
-      // REGRA NOVA DO WHATSAPP NA AGENDA
-      let nomeVendedorZap = f.vendedor;
-      if (ui.modoVendedor) {
-         const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
-         if (vModo) nomeVendedorZap = vModo.nome;
-      }
+    
+    // LÓGICA DEFINITIVA DO WHATSAPP
+    let nomeVendedorZap = f.vendedor;
+    if (session.vendedor && session.vendedor.papel !== 'diretor') {
+       nomeVendedorZap = session.vendedor.nome;
+    } else if (ui.modoVendedor) {
+       const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+       if (vModo) nomeVendedorZap = vModo.nome;
+    }
 
+    if (tel) {
       btnZap = `<button class="btn btn-sm" style="background:#25D366; color:#fff; border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(f.cliente)}', '${escapeHtml(nomeVendedorZap)}')">💬 Zap</button>`;
     } else {
       btnZap = `<button class="btn btn-sm" style="background:#e2e8f0; color:#94a3b8; border-color:#cbd5e1;" onclick="event.stopPropagation(); toast('⚠ Cliente sem telefone. Clique em Ligar para cadastrar.')">💬 Zap</button>`;
@@ -232,9 +235,11 @@ function renderModoFocoView() {
   const item = focoFila[focoIndex];
   const telefone = obterTelefoneCliente(item);
   
-  // REGRA NOVA DO WHATSAPP NO MODO FOCO
+  // LÓGICA DEFINITIVA DO WHATSAPP
   let nomeVendedorZap = item.vendedor !== '—' ? item.vendedor : '';
-  if (ui.modoVendedor) {
+  if (session.vendedor && session.vendedor.papel !== 'diretor') {
+     nomeVendedorZap = session.vendedor.nome;
+  } else if (ui.modoVendedor) {
      const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
      if (vModo) nomeVendedorZap = vModo.nome;
   }
