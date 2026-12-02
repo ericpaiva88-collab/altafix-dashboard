@@ -1,5 +1,5 @@
 // ============================================================
-// views/clientes.js — CRM Visual (Busca Inteligente + Ações)
+// views/clientes.js — CRM Visual (Visão Global do Gestor)
 // ============================================================
 
 import { state, ui } from '../state.js';
@@ -71,7 +71,10 @@ export function renderClientes() {
 
   const fBusca = document.getElementById('filtro-cliente-busca')?.value || '';
   const fBuscaLimpa = limparParaBusca(fBusca); 
-  const fVend = selVend?.value || ui.modoVendedor || '';
+  
+  // AQUI ESTÁ A ALTERAÇÃO: Removemos o "|| ui.modoVendedor" para a aba Clientes ser sempre global
+  const fVend = selVend?.value || ''; 
+  
   const fCidade = selCidade?.value || ''; 
   const hj = isoDate(new Date());
 
@@ -258,7 +261,7 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
     subTitulo += `Filtro: ${labelFiltro} | `;
   }
   if (fBusca) subTitulo += `Busca: "${fBusca}" | `;
-  subTitulo = subTitulo.slice(0, -3); // Remove o último " | "
+  subTitulo = subTitulo.slice(0, -3); 
 
   let html = '<table><thead><tr>';
   html += '<th>CLIENTE</th><th>VENDEDOR</th><th>ÚLTIMA COMPRA</th><th class="num">FATURAMENTO MÊS</th><th class="num">VARIAÇÃO</th>';
