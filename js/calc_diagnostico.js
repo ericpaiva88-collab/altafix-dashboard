@@ -146,14 +146,22 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
     }
   }
 
+  let ajusteErp = 0;
+
   if (!cidadeFiltro) {
     const somaCliAt = Object.values(mapaAt).reduce((s, v) => s + v, 0);
     const somaCliAnt = Object.values(mapaAnt).reduce((s, v) => s + v, 0);
     const ajusteAt = fatAt - somaCliAt;
     const ajusteAnt = fatAnt - somaCliAnt;
 
-    if (Math.abs(ajusteAt) > 1) mapaAt['__ajuste_erp__'] = ajusteAt;
-    if (Math.abs(ajusteAnt) > 1) mapaAnt['__ajuste_erp__'] = ajusteAnt;
+    ajusteErp = ajusteAt - ajusteAnt;
+
+    if (Math.abs(ajusteAt) > 1) {
+        mapaAt['__ajuste_erp__'] = ajusteAt;
+    }
+    if (Math.abs(ajusteAnt) > 1) {
+        mapaAnt['__ajuste_erp__'] = ajusteAnt;
+    }
   }
 
   let fatProjetado = fatAt;
@@ -163,7 +171,6 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
     duDec = calcDiasUteisDecorridos(ano, mes - 1);
     duFaltam = Math.max(0, duTotal - duDec);
     
-    // CORREÇÃO: Projeção usa diasDecorridos
     if (duFaltam > 0 && duDec > 0) {
       fatProjetado = (fatAt / duDec) * duTotal;
     }
@@ -182,17 +189,21 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
   const pctMeta = meta > 0 ? (fatProjetado / meta) * 100 : 0;
 
   const clienteInfo = (norm) => {
-    if (norm === '__ajuste_erp__') return { nome: 'Outros / Sem Cadastro', codigo: null, cidade: null };
+    if (norm === '__ajuste_erp__') return { nome: 'Ajustes de ERP / Não Mapeados', codigo: null, cidade: null, isAjuste: true };
     const c = (state.clientes || []).find(x => normalizarNomeCliente(x.nome) === norm);
-    if (c) return { nome: c.nome, codigo: c.codigo, cidade: c.cidade };
+    if (c) return { nome: c.nome, codigo: c.codigo, cidade: c.cidade, primeiraCompra: c.primeiraCompra };
     const ci = (state.clientesImportacoes || []).find(x => x.clienteNorm === norm);
-    return ci ? { nome: ci.nome, codigo: ci.codigo, cidade: ci.cidade } : { nome: norm, codigo: null, cidade: null };
+    return ci ? { nome: ci.nome, codigo: ci.codigo, cidade: ci.cidade, primeiraCompra: ci.primeiraCompra } : { nome: norm, codigo: null, cidade: null, primeiraCompra: null };
   };
 
   const chaves = new Set([...Object.keys(mapaAt), ...Object.keys(mapaAnt)]);
   const perdidos = [], novos = [], cresceram = [], cairam = [];
   const cidadesAt = {}, cidadesAnt = {};
   let impPerdidos = 0, impNovos = 0, impRec = 0;
+  
+  // NOVAS VARIÁVEIS
+  let impNovosReais = 0, impReativados = 0;
+  let numNovosReais = 0, numReativados = 0;
 
   chaves.forEach(k => {
     if (!k) return;
@@ -202,13 +213,17 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
     if (Math.abs(delta) < PISO_RUIDO && k !== '__ajuste_erp__') return;
 
     const info = clienteInfo(k);
+    
+    if (info.isAjuste) {
+        ajusteErp = delta;
+        return;
+    }
+
     const reg = { nome: info.nome, codigo: info.codigo, cidade: info.cidade, valorAtual: vAt, valorAnterior: vAnt, delta };
 
     const cid = info.cidade || 'Sem Cidade';
-    if (k !== '__ajuste_erp__') {
-        cidadesAt[cid] = (cidadesAt[cid] || 0) + vAt;
-        cidadesAnt[cid] = (cidadesAnt[cid] || 0) + vAnt;
-    }
+    cidadesAt[cid] = (cidadesAt[cid] || 0) + vAt;
+    cidadesAnt[cid] = (cidadesAnt[cid] || 0) + vAnt;
 
     if (vAnt > 0 && vAt === 0) {
       const comprouGlobal = globalAt[k] || 0;
@@ -221,7 +236,18 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
       }
       perdidos.push(reg); impPerdidos += delta;
     }
-    else if (vAnt === 0 && vAt > 0) { novos.push(reg); impNovos += delta; }
+    else if (vAnt === 0 && vAt > 0) {
+        const inicioMesRef = mesRefStr + '-01';
+        if (info.primeiraCompra && info.primeiraCompra < inicioMesRef) {
+            reg.isRecuperado = true; 
+            impReativados += delta;
+            numReativados++;
+        } else {
+            impNovosReais += delta;
+            numNovosReais++;
+        }
+        novos.push(reg); impNovos += delta;
+    }
     else if (delta > 0) { cresceram.push(reg); impRec += delta; }
     else { cairam.push(reg); impRec += delta; }
   });
@@ -254,7 +280,7 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
   } else if (variacaoPct < -5) {
     leitura = `Queda de ${Math.abs(variacaoPct).toFixed(1)}% (${fmtBRL(variacaoRS)}) no período.`;
     const causas = [];
-    const pReal = perdidos.filter(x => x.nome.indexOf('Migrou') === -1)[0];
+    const pReal = perdidos[0];
     if (pReal) causas.push(`perda de ${pReal.nome} (${fmtBRL(pReal.valorAnterior)})`);
     if (pedidosAnt > pedidosAt) causas.push(`${pedidosAnt - pedidosAt} pedido(s) a menos`);
     if (causas.length) leitura += ' Principais causas: ' + causas.join('; ') + '.';
@@ -281,7 +307,8 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
     totalAt: fatAt, totalAnt: fatAnt, fatAntCompleto,
     pedidosAt, pedidosAnt, variacaoRS, variacaoPct, fatProjetado,
     duTotal, duDec, duFaltam, meta, pctMeta,
-    impPerdidos, impNovos, impRec,
+    impPerdidos, impNovos, impRec, ajusteErp,
+    impNovosReais, impReativados, numNovosReais, numReativados, // <--- NOVOS DADOS AQUI
     perdidos, novos, cresceram, cairam,
     cidadesQueda, cidadesCrescimento,
     leitura, alertas, fonte: at.fonte

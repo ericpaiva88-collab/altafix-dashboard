@@ -40,6 +40,7 @@ export function renderEquipe() {
 
   const dadosVendedores = vendedores.map(v => {
     const calc = calcVendedor(v, a, m);
+    const diag = calcularDiagnosticoMoM(v.id, prefix);
     const clientes = state.clientes.filter(c => c.vendedor === v.id);
     const ativos = clientes.filter(c => c.ultimaCompra && diffDias(c.ultimaCompra, hj) < 30).length;
     const emRisco = clientes.filter(c => {
@@ -47,8 +48,11 @@ export function renderEquipe() {
       const d = diffDias(c.ultimaCompra, hj);
       return d >= 30 && d <= 180;
     }).length;
-    const ligacoes = (state.ligacoes || []).filter(l => l.vendedor === v.id && l.data && l.data.startsWith(prefix)).length;
-    return { v, calc, carteiraTotal: clientes.length, ativos, emRisco, ligacoes };
+    
+    const novos = diag && !diag.semBase ? diag.numNovosReais : 0;
+    const reativados = diag && !diag.semBase ? diag.numReativados : 0;
+
+    return { v, calc, carteiraTotal: clientes.length, ativos, emRisco, novos, reativados };
   });
 
   dadosVendedores.sort((x, y) => (x.calc.pctMeta || 0) - (y.calc.pctMeta || 0));
@@ -73,11 +77,13 @@ export function renderEquipe() {
         <div class="tabela-barra-bg" style="height:6px; margin-bottom: 24px;">
           <div class="tabela-barra-fill ${barraCls}" style="width: ${Math.min(100, pct)}%"></div>
         </div>
-        <div class="cv-stats">
+        <div class="cv-stats" style="grid-template-columns: 1fr 1fr; gap: 16px;">
           <div><div class="cv-stat-l">CARTEIRA</div><div class="cv-stat-v">${d.carteiraTotal}</div></div>
           <div><div class="cv-stat-l">ATIVOS</div><div class="cv-stat-v">${d.ativos}</div></div>
+          <div><div class="cv-stat-l">NOVOS</div><div class="cv-stat-v" style="color:var(--af-verde)">${d.novos}</div></div>
+          <div><div class="cv-stat-l">REATIVADOS</div><div class="cv-stat-v" style="color:var(--af-amarelo)">${d.reativados}</div></div>
           <div><div class="cv-stat-l">EM RISCO</div><div class="cv-stat-v" style="${d.emRisco > 0 ? 'color:var(--af-vermelho)' : ''}">${d.emRisco}</div></div>
-          <div><div class="cv-stat-l">LIGAÇÕES</div><div class="cv-stat-v">${d.ligacoes}</div></div>
+          <div><div class="cv-stat-l">META</div><div class="cv-stat-v">${d.calc.meta > 0 ? (d.calc.meta/1000).toFixed(0) + 'k' : '—'}</div></div>
         </div>
       </div>
     `;
@@ -101,7 +107,6 @@ window._abrirFichaVendedor = function(vendedorId) {
   
   if (diag && !diag.semBase) {
     const sumCairam = diag.cairam.reduce((s, c) => s + c.delta, 0);
-    const sumCresceram = diag.cresceram.reduce((s, c) => s + c.delta, 0);
     const falta = Math.max(0, meta - diag.totalAt);
     
     if (diag.alertas && diag.alertas.length > 0) {
@@ -134,9 +139,19 @@ window._abrirFichaVendedor = function(vendedorId) {
           <span style="font-size:12px; color:#991b1b; font-weight:600;">Queda de Clientes</span>
           <strong style="color:#991b1b;">${fmtBRL(sumCairam)}</strong>
         </div>
+        
+        <!-- SEPARAÇÃO NOVOS E REATIVADOS -->
         <div style="display:flex; justify-content:space-between; background:#DCFCE7; padding:8px 12px; border-radius:4px; border-left:3px solid #22c55e;">
-          <span style="font-size:12px; color:#166534; font-weight:600;">Novos + Aumentos</span>
-          <strong style="color:#166534;">${fmtBRL(diag.impNovos + sumCresceram)}</strong>
+          <span style="font-size:12px; color:#166534; font-weight:600;">Novos Clientes (${diag.numNovosReais})</span>
+          <strong style="color:#166534;">${fmtBRL(diag.impNovosReais)}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; background:#FEF3C7; padding:8px 12px; border-radius:4px; border-left:3px solid #eab308;">
+          <span style="font-size:12px; color:#92400e; font-weight:600;">Reativados (${diag.numReativados})</span>
+          <strong style="color:#92400e;">${fmtBRL(diag.impReativados)}</strong>
+        </div>
+        <div style="display:flex; justify-content:space-between; background:#DCFCE7; padding:8px 12px; border-radius:4px; border-left:3px solid #16a34a;">
+          <span style="font-size:12px; color:#166534; font-weight:600;">Aumento</span>
+          <strong style="color:#166534;">${fmtBRL(diag.impRec - sumCairam)}</strong>
         </div>
       </div>
     `;
@@ -312,7 +327,7 @@ window._abrirFichaVendedor = function(vendedorId) {
     
     let html = '';
     
-    // 1. Resumo do Mês (Agora com 6 colunas)
+    // 1. Resumo do Mês
     html += `<h3>Resumo do Mês (${mesNome})</h3>`;
     html += `<table style="margin-bottom:20px; width: 100%; text-align: center; border: 1px solid #e2e8f0; border-radius: 6px; border-collapse: collapse;">
       <thead><tr style="background: #f8fafc;">
@@ -341,7 +356,7 @@ window._abrirFichaVendedor = function(vendedorId) {
       html += `</tbody></table>`;
     }
 
-    // 3. Plano de Ação (Pendentes em cima, Concluídas embaixo)
+    // 3. Plano de Ação
     const acoes = state.planosAcao
       .filter(a => a.vendedorId === vId && a.mes === mesRefStr)
       .sort((a, b) => a.status === 'pendente' ? -1 : 1);
@@ -391,7 +406,6 @@ function renderPlanoAcao(vendedorId, mesRefStr, diag, meta) {
   if (diag && !diag.semBase) {
     const falta = Math.max(0, meta - diag.totalAt);
     
-    // 1.1 Bater Meta
     if (falta > 0) {
       sugestoes.push({ 
         label: `Cobrir Gap de Meta`, 
@@ -399,7 +413,6 @@ function renderPlanoAcao(vendedorId, mesRefStr, diag, meta) {
       });
     }
 
-    // 1.2 Recuperar Quedas
     const topQuedas = [...diag.perdidos, ...diag.cairam].filter(c => c.nome !== 'Outros / Sem Cadastro');
     if (topQuedas.length > 0) {
       const soma = topQuedas.reduce((s, c) => s + Math.abs(c.delta), 0);
@@ -409,7 +422,6 @@ function renderPlanoAcao(vendedorId, mesRefStr, diag, meta) {
       });
     }
 
-    // 1.3 Visitar Cidade em Queda
     if (diag.cidadesQueda.length > 0) {
       const topCid = diag.cidadesQueda[0];
       sugestoes.push({ 
@@ -418,7 +430,6 @@ function renderPlanoAcao(vendedorId, mesRefStr, diag, meta) {
       });
     }
 
-    // 1.4 Recuperar Inativos de Alto Valor
     const clientesInativos = state.clientes.filter(c => 
       c.vendedor === vendedorId && 
       c.ultimaCompra && 
@@ -569,7 +580,6 @@ function renderGraficoFicha(vendedorId, mesRefStr, meta) {
     state.lancamentos.forEach(l => { if (l.vendedor === vendedorId && l.data.indexOf(mA + '-' + mM) === 0) f += (l.valor || 0); });
     dataFat.push(f);
     
-    // Pega a meta do mês correspondente no gráfico, se não tiver, usa a meta atual
     const metaMes = state.metas.find(m => m.vendedorId === vendedorId && m.mes === (mA + '-' + mM));
     dataMeta.push(metaMes ? metaMes.metaFaturamento : meta);
   }

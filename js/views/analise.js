@@ -347,6 +347,10 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
 
   const sumCairam = d.cairam.reduce((s, c) => s + c.delta, 0);
   const sumCresceram = d.cresceram.reduce((s, c) => s + c.delta, 0);
+  const numPerdidos = d.perdidos.length;
+  const numCairam = d.cairam.length;
+  const numNovos = d.novos.length;
+  const numCresceram = d.cresceram.length;
 
   window._dadosMoMAtual = d;
 
@@ -358,29 +362,31 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
         <div style="background:#FEE2E2; border-left:4px solid #dc2626; padding:12px 16px; border-radius:6px; margin-bottom:12px; cursor:pointer; transition: transform 0.1s;" onclick="window._abrirDetalheMoM('perdidos')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
           <div style="font-size:12px; font-weight:600; color:#991b1b; text-transform:uppercase;">Clientes Perdidos <span style="font-size:10px; font-weight:normal; text-decoration:underline; margin-left:8px;">(clique para ver)</span></div>
           <div style="font-size:20px; font-weight:800; color:#991b1b;">${fmtBRL(d.impPerdidos)}</div>
-          <div style="font-size:11px; color:#991b1b;">${d.perdidos.length} clientes</div>
+          <div style="font-size:11px; color:#991b1b;">${numPerdidos} clientes</div>
         </div>
 
         <div style="background:#FEE2E2; border-left:4px solid #ef4444; padding:12px 16px; border-radius:6px; cursor:pointer; transition: transform 0.1s;" onclick="window._abrirDetalheMoM('cairam')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
           <div style="font-size:12px; font-weight:600; color:#991b1b; text-transform:uppercase;">Clientes em Queda <span style="font-size:10px; font-weight:normal; text-decoration:underline; margin-left:8px;">(clique para ver)</span></div>
           <div style="font-size:20px; font-weight:800; color:#991b1b;">${fmtBRL(sumCairam)}</div>
-          <div style="font-size:11px; color:#991b1b;">${d.cairam.length} clientes</div>
+          <div style="font-size:11px; color:#991b1b;">${numCairam} clientes</div>
         </div>
+        
+        ${d.ajusteErp !== 0 ? `<div style="font-size:10px; color:#888; margin-top:8px; text-align:right;">*Inclui ${fmtBRL(Math.abs(d.ajusteErp))} em ajustes de ERP não mapeados.</div>` : ''}
       </div>
       
       <div>
         <h4 style="font-size:14px; margin-bottom:16px; color:var(--af-t2);">O que segurou o mês</h4>
         
         <div style="background:#DCFCE7; border-left:4px solid #16a34a; padding:12px 16px; border-radius:6px; margin-bottom:12px; cursor:pointer; transition: transform 0.1s;" onclick="window._abrirDetalheMoM('novos')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
-          <div style="font-size:12px; font-weight:600; color:#166534; text-transform:uppercase;">Novos Clientes <span style="font-size:10px; font-weight:normal; text-decoration:underline; margin-left:8px;">(clique para ver)</span></div>
+          <div style="font-size:12px; font-weight:600; color:#166534; text-transform:uppercase;">Novos / Reativados <span style="font-size:10px; font-weight:normal; text-decoration:underline; margin-left:8px;">(clique para ver)</span></div>
           <div style="font-size:20px; font-weight:800; color:#166534;">${fmtBRL(d.impNovos)}</div>
-          <div style="font-size:11px; color:#166534;">${d.novos.length} clientes</div>
+          <div style="font-size:11px; color:#166534;">${numNovos} clientes</div>
         </div>
 
         <div style="background:#DCFCE7; border-left:4px solid #22c55e; padding:12px 16px; border-radius:6px; cursor:pointer; transition: transform 0.1s;" onclick="window._abrirDetalheMoM('cresceram')" onmouseover="this.style.transform='scale(1.02)'" onmouseout="this.style.transform='scale(1)'">
           <div style="font-size:12px; font-weight:600; color:#166534; text-transform:uppercase;">Clientes em Aumento <span style="font-size:10px; font-weight:normal; text-decoration:underline; margin-left:8px;">(clique para ver)</span></div>
           <div style="font-size:20px; font-weight:800; color:#166534;">${fmtBRL(sumCresceram)}</div>
-          <div style="font-size:11px; color:#166534;">${d.cresceram.length} clientes</div>
+          <div style="font-size:11px; color:#166534;">${numCresceram} clientes</div>
         </div>
       </div>
     </div>
@@ -491,7 +497,7 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
         </div>
         <div style="width:48%; border:1px solid #eee; padding:10px; border-radius:6px;">
           <h4 style="color:#16A34A; margin-bottom:5px;">O que segurou o mês</h4>
-          <p style="margin:2px 0; font-size:11px;">Novos Clientes: <b>${fmtBRL(d.impNovos)}</b></p>
+          <p style="margin:2px 0; font-size:11px;">Novos / Reativados: <b>${fmtBRL(d.impNovos)}</b></p>
           <p style="margin:2px 0; font-size:11px;">Clientes em Aumento: <b>${fmtBRL(sumCresceram)}</b></p>
         </div>
       </div>`;
@@ -563,11 +569,13 @@ function renderListaCidades(lista, vazio, tipo) {
 }
 
 function renderListaClientes(lista, vazio, tipo) {
-  if (!lista || lista.length === 0) {
+  const listaVisivel = (lista || []).filter(c => !c.isAjuste);
+  
+  if (listaVisivel.length === 0) {
     return `<div style="padding:16px; text-align:center; color:#888; font-size:12px;">${vazio}</div>`;
   }
   
-  return `<div class="ficha-lista" style="max-height: 400px;">${lista.slice(0, 10).map(c => {
+  return `<div class="ficha-lista" style="max-height: 400px;">${listaVisivel.slice(0, 10).map(c => {
     const delta = c.delta;
     const sinal = delta >= 0 ? '+' : '';
     const cor = delta >= 0 ? 'var(--af-verde)' : 'var(--af-vermelho)';
@@ -575,16 +583,16 @@ function renderListaClientes(lista, vazio, tipo) {
     let detalhe = '';
     const isMigrou = c.nome.indexOf('(Migrou p/') >= 0;
 
-    if (c.nome === 'Outros / Sem Cadastro') {
-      detalhe = 'Ajustes de ERP não mapeados a clientes';
-    } else if (tipo === 'neg') {
+    if (tipo === 'neg') {
       if (c.valorAtual === 0) {
         detalhe = isMigrou ? `⚠️ Carteira transferida.` : `Não comprou de ninguém.`;
       } else {
         detalhe = `Caiu de ${fmtBRL(c.valorAnterior)} para ${fmtBRL(c.valorAtual)}`;
       }
     } else if (tipo === 'pos') {
-      if (c.valorAnterior === 0) detalhe = `Novo cliente.`;
+      if (c.valorAnterior === 0) {
+          detalhe = c.isRecuperado ? `Reativado.` : `Novo cliente.`;
+      }
       else detalhe = `Aumentou de ${fmtBRL(c.valorAnterior)} para ${fmtBRL(c.valorAtual)}`;
     }
 
@@ -653,30 +661,32 @@ window._abrirDetalheMoM = function(tipo) {
   const d = window._dadosMoMAtual;
   if (!d) return;
 
-  let lista = [];
+  let listaOriginal = [];
   let titulo = '';
   let corTitulo = '';
 
   if (tipo === 'perdidos') {
-    lista = d.perdidos;
+    listaOriginal = d.perdidos;
     titulo = 'Clientes Perdidos (Zeraram)';
     corTitulo = 'var(--af-vermelho)';
   } else if (tipo === 'cairam') {
-    lista = d.cairam;
+    listaOriginal = d.cairam;
     titulo = 'Clientes em Queda';
     corTitulo = 'var(--af-vermelho)';
   } else if (tipo === 'novos') {
-    lista = d.novos;
-    titulo = 'Novos Clientes';
+    listaOriginal = d.novos;
+    titulo = 'Novos / Reativados';
     corTitulo = 'var(--af-verde)';
   } else if (tipo === 'cresceram') {
-    lista = d.cresceram;
+    listaOriginal = d.cresceram;
     titulo = 'Clientes em Aumento';
     corTitulo = 'var(--af-verde)';
   }
 
-  if (!lista || lista.length === 0) {
-    toast('Nenhum registro nesta categoria.');
+  const lista = (listaOriginal || []).filter(c => !c.isAjuste);
+
+  if (lista.length === 0) {
+    toast('Nenhum cliente para exibir nesta categoria.');
     return;
   }
 
@@ -689,13 +699,11 @@ window._abrirDetalheMoM = function(tipo) {
     let detalhe = '';
     let corDetalhe = '#888';
 
-    if (c.nome === 'Outros / Sem Cadastro') {
-      detalhe = 'Ajustes de ERP';
-    } else if (c.valorAtual === 0) {
+    if (c.valorAtual === 0) {
       detalhe = isMigrou ? `Carteira transferida para outro vendedor` : `Não comprou neste mês (Churn real)`;
       corDetalhe = isMigrou ? 'var(--af-amarelo)' : 'var(--af-vermelho)';
     } else if (c.valorAnterior === 0) {
-      detalhe = `Novo cliente.`;
+      detalhe = c.isRecuperado ? `Reativado.` : `Novo cliente.`;
     } else {
       detalhe = `Faturamento caiu de ${fmtBRL(c.valorAnterior)} para ${fmtBRL(c.valorAtual)}`;
     }
@@ -724,7 +732,6 @@ window._abrirDetalheMoM = function(tipo) {
     document.body.appendChild(modal);
   }
 
-  // ADICIONADO O BOTÃO DE IMPRIMIR AQUI NO MODAL
   modal.querySelector('.modal-content').innerHTML = `
     <div style="padding:20px 24px; border-bottom:1px solid #eee; display:flex; justify-content:space-between; align-items:center; background:#FAFAFA;">
       <h3 style="font-size:16px; color:${corTitulo}; display:flex; align-items:center; gap:8px;">
@@ -744,27 +751,28 @@ window._abrirDetalheMoM = function(tipo) {
   modal.onclick = e => { if (e.target.id === 'modal-detalhe-mom') modal.classList.remove('show'); };
 };
 
-// NOVA FUNÇÃO EXCLUSIVA PARA IMPRIMIR A LISTA DO MODAL
 window._imprimirListaMoM = function(tipo) {
   const d = window._dadosMoMAtual;
   if (!d) return;
 
-  let lista = [];
+  let listaOriginal = [];
   let titulo = '';
 
   if (tipo === 'perdidos') {
-    lista = d.perdidos;
+    listaOriginal = d.perdidos;
     titulo = 'Clientes Perdidos (Zeraram)';
   } else if (tipo === 'cairam') {
-    lista = d.cairam;
+    listaOriginal = d.cairam;
     titulo = 'Clientes em Queda';
   } else if (tipo === 'novos') {
-    lista = d.novos;
-    titulo = 'Novos Clientes';
+    listaOriginal = d.novos;
+    titulo = 'Novos / Reativados';
   } else if (tipo === 'cresceram') {
-    lista = d.cresceram;
+    listaOriginal = d.cresceram;
     titulo = 'Clientes em Aumento';
   }
+
+  const lista = (listaOriginal || []).filter(c => !c.isAjuste);
 
   const selVend = document.getElementById('mom-vendedor');
   const selMes = document.getElementById('mom-mes');
@@ -783,7 +791,7 @@ window._imprimirListaMoM = function(tipo) {
     const nomeExibicao = c.nome.replace(/\s*\(Migrou p\/.*\)$/, '');
     const codTxt = c.codigo ? `[${c.codigo}] ` : '';
     const isMigrou = c.nome.indexOf('(Migrou p/') >= 0;
-    const motivo = isMigrou ? ' (Transferido)' : '';
+    const motivo = isMigrou ? ' (Transferido)' : (c.isRecuperado ? ' (Reativado)' : '');
     
     html += '<tr>';
     html += `<td><strong>${codTxt}${escapeHtml(nomeExibicao)}</strong>${motivo}</td>`;
