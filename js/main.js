@@ -1,5 +1,6 @@
 import { state, ui, session, carregar, salvar } from './state.js';
 import { derivarHistorico } from './calc.js';
+import { listarMesesComDados } from './calc_diagnostico.js'; // IMPORT ADICIONADO AQUI
 import { fmtBRL, toast, isoDate, normalizarNomeCliente, copiarTexto, abrirWhatsApp } from './utils.js';
 import { sbInit, sbLogin, sbLogout, sbSessaoAtual, sbCarregarPerfil, sbCarregarTudo, aplicarDadosDoBanco } from './supabase.js';
 
@@ -58,7 +59,6 @@ function popularModoVendedor() {
   if (!sel) return;
   let opts = '<option value="">👁️ Modo: Filial</option>';
   if (state.vendedores) {
-    // CORREÇÃO AQUI: Adicionado || v.papel === 'diretor'
     state.vendedores.filter(v => v.ativo && (v.papel === 'vendedor' || v.papel === 'diretor')).forEach(v => {
       opts += '<option value="' + v.id + '">👤 ' + v.nome + '</option>';
     });
@@ -72,6 +72,7 @@ window._popularModoVendedor = popularModoVendedor;
 window._abrirWhatsApp = abrirWhatsApp;
 window._abrirModalLigacao = abrirModalLigacao;
 window._renderTudo = renderTudo;
+window._renderPainel = renderPainel; // ADICIONADO PARA ATUALIZAR O PAINEL AO SALVAR LIGAÇÕES
 
 function mostrarLogin() {
   const tela = document.getElementById('tela-login');
@@ -154,7 +155,7 @@ function setupFiltros() {
 
   const ligBusca = document.getElementById('filtro-lig-busca'); if (ligBusca) ligBusca.oninput = () => renderLigacoes();
   const ligVend = document.getElementById('filtro-lig-vendedor'); if (ligVend) ligVend.onchange = () => renderLigacoes();
-  const ligCidade = document.getElementById('filtro-lig-cidade'); if (ligCidade) ligCidade.onchange = () => renderLigacoes(); // NOVO
+  const ligCidade = document.getElementById('filtro-lig-cidade'); if (ligCidade) ligCidade.onchange = () => renderLigacoes();
   const ligStatus = document.getElementById('filtro-lig-status'); if (ligStatus) ligStatus.onchange = () => renderLigacoes();
 
   const analiseVend = document.getElementById('analise-filtro-vendedor'); if (analiseVend) analiseVend.onchange = () => renderAnalise();
@@ -171,9 +172,46 @@ function setupBotoes() {
   const mv = document.getElementById('modo-vendedor'); 
   if (mv) mv.onchange = e => { ui.modoVendedor = e.target.value; renderPainel(); renderAgenda(); };
   
+  // --- LÓGICA DOS FILTROS DE MÊS E PERÍODO DO COCKPIT ---
   const painelMesSel = document.getElementById('painel-mes-select'); 
-  if (painelMesSel) painelMesSel.onchange = e => { ui.mesPainelSelecionado = e.target.value; renderPainel(); };
-  
+  if (painelMesSel) {
+    // 1. Popula os meses
+    const meses = listarMesesComDados();
+    painelMesSel.innerHTML = meses.map(m => {
+      const [ano, mes] = m.split('-');
+      const nomes = ['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'];
+      return `<option value="${m}">${nomes[parseInt(mes)-1]} / ${ano}</option>`;
+    }).join('');
+    
+    // Define o valor inicial
+    if (!ui.mesPainelSelecionado) {
+      const hj = new Date();
+      ui.mesPainelSelecionado = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0');
+    }
+    painelMesSel.value = ui.mesPainelSelecionado;
+
+    // Ação ao trocar o mês
+    painelMesSel.onchange = e => { 
+      ui.mesPainelSelecionado = e.target.value; 
+      renderPainel(); 
+    };
+  }
+
+  // 2. Alternar entre botões "Por Mês" e "Por Período"
+  const btnMes = document.getElementById('btn-filtro-mes');
+  const btnPeriodo = document.getElementById('btn-filtro-periodo');
+  if (btnMes && btnPeriodo) {
+    btnMes.onclick = () => { ui.cockpitModo = 'mes'; renderPainel(); };
+    btnPeriodo.onclick = () => { ui.cockpitModo = 'periodo'; renderPainel(); };
+  }
+
+  // 3. Mudança nas datas customizadas
+  const dtIni = document.getElementById('painel-data-ini');
+  const dtFim = document.getElementById('painel-data-fim');
+  if (dtIni) dtIni.onchange = e => { ui.cockpitDataIni = e.target.value; renderPainel(); };
+  if (dtFim) dtFim.onchange = e => { ui.cockpitDataFim = e.target.value; renderPainel(); };
+  // -----------------------------------------------------
+
   const btnNovaLigTopo = document.getElementById('btn-nova-ligacao-topo'); 
   if (btnNovaLigTopo) btnNovaLigTopo.onclick = () => { if (window._abrirModalLigacao) window._abrirModalLigacao(); };
   

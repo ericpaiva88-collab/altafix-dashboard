@@ -42,7 +42,7 @@ export const state = {
   ligacoesVendas: [],
   acoesTratadas: {},
   notas1a1: [], 
-  planosAcao: [], // <--- NOVO AQUI
+  planosAcao: [], 
   _historico: {},
   _produtosSnap: null,
   _produtosHistorico: {},
@@ -80,7 +80,11 @@ export const ui = {
   filtroCompVendedor: '',
   filtroLigUrgencia: '',
   simuladorCenario: {},
-  charts: {}
+  charts: {},
+  // CONTROLES DO COCKPIT (MÊS VS PERÍODO)
+  cockpitModo: 'mes', 
+  cockpitDataIni: '',
+  cockpitDataFim: ''
 };
 
 // ---------- Sessão Supabase ----------

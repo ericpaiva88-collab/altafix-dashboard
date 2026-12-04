@@ -140,7 +140,6 @@ window._abrirFichaVendedor = function(vendedorId) {
           <strong style="color:#991b1b;">${fmtBRL(sumCairam)}</strong>
         </div>
         
-        <!-- SEPARAÇÃO NOVOS E REATIVADOS -->
         <div style="display:flex; justify-content:space-between; background:#DCFCE7; padding:8px 12px; border-radius:4px; border-left:3px solid #22c55e;">
           <span style="font-size:12px; color:#166534; font-weight:600;">Novos Clientes (${diag.numNovosReais})</span>
           <strong style="color:#166534;">${fmtBRL(diag.impNovosReais)}</strong>
@@ -354,6 +353,45 @@ window._abrirFichaVendedor = function(vendedorId) {
       d.cidadesCrescimento.slice(0,3).forEach(c => { html += `<tr><td>${c.nome}</td><td style="color:#16a34a;">Em Alta</td><td class="num" style="color:#16a34a;">+${fmtBRL(c.delta)}</td></tr>`; });
       d.cidadesQueda.slice(0,3).forEach(c => { html += `<tr><td>${c.nome}</td><td style="color:#dc2626;">Em Baixa</td><td class="num" style="color:#dc2626;">${fmtBRL(c.delta)}</td></tr>`; });
       html += `</tbody></table>`;
+    }
+
+    // 2.5. Movimentação da Carteira (NOVOS E PERDIDOS)
+    if (d && !d.semBase) {
+      const topNovos = (d.novos || []).slice(0, 5);
+      const topPerdidos = (d.perdidos || []).slice(0, 5);
+      
+      if (topNovos.length > 0 || topPerdidos.length > 0) {
+        html += `<h3>Movimentação da Carteira</h3>`;
+        html += `<table style="margin-bottom:15px; width: 100%; border-collapse: collapse; font-size: 11px;">`;
+        html += `<thead><tr style="background: #f8fafc;">
+          <th style="text-align: left; padding: 6px; border: 1px solid #e2e8f0;">Status</th>
+          <th style="text-align: left; padding: 6px; border: 1px solid #e2e8f0;">Cliente</th>
+          <th style="text-align: left; padding: 6px; border: 1px solid #e2e8f0;">Cidade</th>
+          <th style="text-align: right; padding: 6px; border: 1px solid #e2e8f0;">Impacto</th>
+        </tr></thead><tbody>`;
+        
+        topPerdidos.forEach(c => {
+          html += `<tr>
+            <td style="padding: 6px; border: 1px solid #e2e8f0; color:#dc2626; font-weight:bold;">🔴 Perdido</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0;">${escapeHtml(c.nome)}</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0;">${escapeHtml(c.cidade || '—')}</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: right; color:#dc2626;">${fmtBRL(c.delta)}</td>
+          </tr>`;
+        });
+
+        topNovos.forEach(c => {
+          const statusLabel = c.isRecuperado ? '🔵 Reativado' : '🟢 Novo';
+          const cor = c.isRecuperado ? '#2563eb' : '#16a34a';
+          html += `<tr>
+            <td style="padding: 6px; border: 1px solid #e2e8f0; color:${cor}; font-weight:bold;">${statusLabel}</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0;">${escapeHtml(c.nome)}</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0;">${escapeHtml(c.cidade || '—')}</td>
+            <td style="padding: 6px; border: 1px solid #e2e8f0; text-align: right; color:${cor};">+${fmtBRL(c.delta)}</td>
+          </tr>`;
+        });
+        
+        html += `</tbody></table>`;
+      }
     }
 
     // 3. Plano de Ação
