@@ -11,6 +11,15 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
+<style>
+  /* Estilos do Mapa de Calor */
+  .heatmap-table { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: 12px; }
+  .heatmap-table th { padding: 8px; font-weight: 600; color: #64748b; text-align: center; }
+  .heatmap-table td { padding: 0; text-align: center; }
+  .heatmap-cell { display: flex; align-items: center; justify-content: center; height: 36px; border-radius: 4px; font-weight: 600; color: #fff; transition: transform 0.1s; cursor: default; }
+  .heatmap-cell:hover { transform: scale(1.05); box-shadow: 0 2px 4px rgba(0,0,0,0.2); z-index: 10; position: relative; }
+  .heatmap-row-header { text-align: left !important; font-weight: 600; color: var(--af-t1); padding-right: 12px !important; }
+</style>
 </head>
 <body>
 
@@ -75,11 +84,12 @@
   <main class="content-area">
     <!-- ABA COCKPIT -->
     <section id="tab-painel" class="tab-content active">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="painel-hero" style="border: none; padding: 0; margin-bottom: 20px; background: transparent;">
         <div class="painel-hero-top" style="margin-bottom: 16px;">
           <div>
             <h2 id="painel-titulo">Carregando...</h2>
-            <div id="painel-dias-info" class="painel-hero-dias" style="margin-bottom: 0;"></div>
+            <div id="painel-dias-info-hero" class="painel-hero-dias" style="margin-bottom: 0;"></div>
           </div>
           <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
             <div style="display:flex; gap:8px; align-items:center;">
@@ -169,6 +179,7 @@
 
     <!-- ABA AGENDA -->
     <section id="tab-agenda" class="tab-content">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="page-header" style="display:flex; justify-content:space-between; align-items:flex-end;">
         <div>
           <h2>Operação / Agenda</h2>
@@ -252,6 +263,7 @@
 
     <!-- ABA CLIENTES -->
     <section id="tab-clientes" class="tab-content">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="page-header"><h2>Clientes</h2><p>Ação direta na carteira. Veja quem caiu, quem cresceu e ligue na hora.</p></div>
       <div class="grid-kpis" id="clientes-kpis"></div>
       
@@ -264,7 +276,6 @@
           </div>
         </div>
         
-        <!-- Filtros Rápidos (Chips) -->
         <div style="padding: 16px 20px; border-bottom: 1px solid #eee; background: #FAFAFA; display: flex; gap: 8px; overflow-x: auto;">
           <button class="chip active" data-filtro="todos">Todos</button>
           <button class="chip" data-filtro="queda">📉 Em Queda (Mês)</button>
@@ -298,6 +309,7 @@
 
     <!-- ABA PRODUTOS -->
     <section id="tab-produtos" class="tab-content">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="page-header"><h2>Produtos</h2><p>Dados do relatório 361 (curva ABC e estoque).</p></div>
       <div class="grid-kpis" id="produtos-kpis"></div>
       <div class="card-painel">
@@ -322,6 +334,7 @@
 
     <!-- ABA LIGAÇÕES -->
     <section id="tab-ligacoes" class="tab-content">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="page-header" style="display:flex; justify-content:space-between; align-items:flex-end;">
         <div>
           <h2>Histórico de Ligações</h2>
@@ -371,7 +384,7 @@
       </div>
     </section>
 
-    <!-- ABA ANÁLISE -->
+    <!-- ABA ANÁLISE (ATUALIZADA) -->
     <section id="tab-analise" class="tab-content">
       <div class="page-header" style="display:flex; justify-content:space-between; align-items:flex-end;">
         <div>
@@ -383,10 +396,13 @@
       <div class="subtabs" id="analise-subtabs">
         <button data-subtab="yoy" class="active">📈 Ano contra Ano</button>
         <button data-subtab="mom">🔍 Por que caiu? (Mês vs Mês)</button>
+        <button data-subtab="geo">🗺️ Inteligência Geográfica</button>
+        <button data-subtab="heatmap">🔥 Mapa de Calor do Time</button>
       </div>
 
       <!-- SUBTAB YoY -->
       <div id="analise-painel-yoy" class="subtab-content active">
+        <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
         <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; gap:16px; margin-bottom:24px;">
           <div style="display:flex; align-items:center; gap:8px;">
             <label style="font-size:12px; font-weight:600; color:var(--af-t2);">PERÍODO:</label>
@@ -423,6 +439,7 @@
 
       <!-- SUBTAB MoM -->
       <div id="analise-painel-mom" class="subtab-content" style="display:none;">
+        <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
         <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; justify-content:space-between; gap:16px; margin-bottom:24px;">
           <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
             <div style="display:flex; align-items:center; gap:8px;">
@@ -472,10 +489,104 @@
           </div>
         </div>
       </div>
+
+            <!-- SUBTAB INTELIGÊNCIA GEOGRÁFICA (NOVA) -->
+      <div id="analise-painel-geo" class="subtab-content" style="display:none;">
+        <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:16px; margin-bottom:24px;">
+          <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
+            
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">PERÍODO:</label>
+              <select id="geo-periodo-tipo" class="select-clean" style="min-width:120px;">
+                <option value="mes">Mês</option>
+                <option value="trimestre">Trimestre</option>
+                <option value="semestre">Semestre</option>
+                <option value="ano">Ano</option>
+              </select>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">REFERÊNCIA:</label>
+              <select id="geo-mes" class="select-clean" style="min-width:150px;"></select>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:8px; border-left:1px solid #eee; padding-left:16px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">CIDADE:</label>
+              <select id="geo-cidade" class="select-clean" style="min-width:180px;">
+                <option value="">Todas as cidades</option>
+              </select>
+            </div>
+
+          </div>
+        </div>
+
+        <div class="grid-meio" style="margin-bottom: 24px;">
+          <div class="card-painel" style="padding: 20px;">
+            <div class="card-title-row"><h3 id="geo-titulo-barras">Top 10 Cidades (Faturamento)</h3></div>
+            <div style="height: 300px; margin-top: 16px;"><canvas id="chart-geo-barras"></canvas></div>
+          </div>
+          <div class="card-painel" style="padding: 20px;">
+            <div class="card-title-row"><h3>Evolução (Top 3 Cidades)</h3></div>
+            <div style="height: 300px; margin-top: 16px;"><canvas id="chart-geo-linhas"></canvas></div>
+          </div>
+        </div>
+
+        <div class="card-painel">
+          <div class="card-title-row" style="padding: 16px 20px; border-bottom: 1px solid #eee;">
+            <h3>Raio-X de Cidades (Risco vs Oportunidade)</h3>
+            <span class="text-xs text-muted">Cidades com maior variação em relação ao período anterior</span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="tabela-cockpit">
+              <thead>
+                <tr>
+                  <th>CIDADE</th>
+                  <th class="num">FAT. ANTERIOR</th>
+                  <th class="num">FAT. ATUAL</th>
+                  <th class="num">VARIAÇÃO</th>
+                  <th class="num">CLIENTES ATIVOS</th>
+                  <th>STATUS</th>
+                </tr>
+              </thead>
+              <tbody id="tbody-geo-tabela"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      
+      <!-- SUBTAB MAPA DE CALOR (NOVA) -->
+      <div id="analise-painel-heatmap" class="subtab-content" style="display:none;">
+        <div class="periodo-bar" style="background:#fff; padding:16px; border-radius:8px; border:1px solid var(--af-borda); display:flex; align-items:center; justify-content:space-between; margin-bottom:24px;">
+          <div style="display:flex; align-items:center; gap:16px;">
+            <div style="display:flex; align-items:center; gap:8px;">
+              <label style="font-size:12px; font-weight:600; color:var(--af-t2);">ANO:</label>
+              <select id="heatmap-ano" class="select-clean" style="min-width:100px;"></select>
+            </div>
+          </div>
+          <div style="display:flex; gap:8px; align-items:center; font-size:11px; color:#64748b;">
+            <span>Menos</span>
+            <div style="width:20px; height:10px; background:rgba(11,11,11,0.1); border-radius:2px;"></div>
+            <div style="width:20px; height:10px; background:rgba(11,11,11,0.5); border-radius:2px;"></div>
+            <div style="width:20px; height:10px; background:rgba(11,11,11,1); border-radius:2px;"></div>
+            <span>Mais</span>
+          </div>
+        </div>
+
+        <div class="card-painel" style="padding: 24px; overflow-x: auto;">
+          <div class="card-title-row" style="margin-bottom: 16px;">
+            <h3>Consistência do Time</h3>
+            <span class="text-xs text-muted">Faturamento mês a mês por vendedor</span>
+          </div>
+          <table class="heatmap-table" id="tabela-heatmap">
+            <!-- Renderizado via JS -->
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- ABA CONFIG -->
     <section id="tab-config" class="tab-content">
+      <!-- ... (MANTIDO IGUAL AO SEU ORIGINAL) ... -->
       <div class="page-header"><h2>Configurações</h2><p>Gestão de importações, metas da equipe e parâmetros do sistema.</p></div>
       
       <div class="card-painel" style="margin-bottom:24px;">

@@ -1,5 +1,5 @@
 // ============================================================
-// views/analise.js — Análise com subtabs YoY + MoM (Redesign)
+// views/analise.js — Análise com subtabs YoY + MoM + Geo + Heatmap
 // ============================================================
 
 import { state, ui } from '../state.js';
@@ -13,38 +13,48 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
 
 let chartYoyInstance = null;
 let chartImpactoInstance = null;
+let chartGeoBarrasInstance = null;
+let chartGeoLinhasInstance = null;
 let subtabAtiva = 'yoy';
 let visaoListas = 'clientes';
 
 export function renderAnalise() {
   setupSubtabs();
   if (subtabAtiva === 'yoy') renderAnaliseYoY();
-  else renderAnaliseMoM();
+  else if (subtabAtiva === 'mom') renderAnaliseMoM();
+  else if (subtabAtiva === 'geo') renderAnaliseGeo();
+  else if (subtabAtiva === 'heatmap') renderAnaliseHeatmap();
 }
 
 function setupSubtabs() {
   const tabs = document.querySelectorAll('#analise-subtabs button');
-  const elYoy = document.getElementById('analise-painel-yoy');
-  const elMom = document.getElementById('analise-painel-mom');
-  if (!tabs.length || !elYoy || !elMom) return;
+  if (!tabs.length) return;
 
   tabs.forEach(b => {
     b.classList.toggle('active', b.dataset.subtab === subtabAtiva);
     b.onclick = () => {
       subtabAtiva = b.dataset.subtab;
       tabs.forEach(x => x.classList.toggle('active', x === b));
-      elYoy.style.display = subtabAtiva === 'yoy' ? 'block' : 'none';
-      elMom.style.display = subtabAtiva === 'mom' ? 'block' : 'none';
+      
+      document.querySelectorAll('#tab-analise .subtab-content').forEach(c => c.style.display = 'none');
+      const target = document.getElementById('analise-painel-' + subtabAtiva);
+      if (target) target.style.display = 'block';
+
       if (subtabAtiva === 'yoy') renderAnaliseYoY();
-      else renderAnaliseMoM();
+      else if (subtabAtiva === 'mom') renderAnaliseMoM();
+      else if (subtabAtiva === 'geo') renderAnaliseGeo();
+      else if (subtabAtiva === 'heatmap') renderAnaliseHeatmap();
     };
   });
 
-  elYoy.style.display = subtabAtiva === 'yoy' ? 'block' : 'none';
-  elMom.style.display = subtabAtiva === 'mom' ? 'block' : 'none';
+  document.querySelectorAll('#tab-analise .subtab-content').forEach(c => c.style.display = 'none');
+  const targetInicial = document.getElementById('analise-painel-' + subtabAtiva);
+  if (targetInicial) targetInicial.style.display = 'block';
 }
 
-// (Funções renderAnaliseYoY, renderGraficoLinha e renderRankingComLeitura mantidas)
+// ============================================================
+// 1. SUBTAB YoY
+// ============================================================
 function renderAnaliseYoY() {
   const kpiEl = document.getElementById('analise-kpis');
   const tbody = document.getElementById('tbody-ranking-leitura');
@@ -228,9 +238,8 @@ function renderRankingComLeitura(dadosPorMes) {
 }
 
 // ============================================================
-// SUBTAB MOM
+// 2. SUBTAB MOM
 // ============================================================
-
 function renderAnaliseMoM() {
   const selVend = document.getElementById('mom-vendedor');
   const selMes = document.getElementById('mom-mes');
@@ -301,7 +310,7 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
 
   if (!mesRef) {
     kpiEl.innerHTML = '<div class="kpi-card" style="grid-column:1/-1; text-align:center; color:#888; padding:24px;">Sem dados para este filtro.</div>';
-    impactoEl.innerHTML = ''; perdasEl.innerHTML = ''; novosEl.innerHTML = '';
+    impactoEl.innerHTML = ''; if(perdasEl) perdasEl.innerHTML = ''; if(novosEl) novosEl.innerHTML = '';
     return;
   }
 
@@ -313,7 +322,7 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
       '<div style="font-size:16px; font-weight:600; margin-bottom:8px;">Sem base comparativa</div>' +
       '<div style="color:#888; font-size:13px;">Não há dados do mês anterior importados para este filtro.</div>' +
       '</div>';
-    impactoEl.innerHTML = ''; perdasEl.innerHTML = ''; novosEl.innerHTML = '';
+    impactoEl.innerHTML = ''; if(perdasEl) perdasEl.innerHTML = ''; if(novosEl) novosEl.innerHTML = '';
     return;
   }
 
@@ -402,7 +411,7 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
     const containerPai = impactoEl.parentNode; 
     toggleEl = document.createElement('div');
     toggleEl.id = 'mom-toggle-visao';
-    toggleEl.style.cssText = 'display:flex; gap:8px; margin-bottom:16px;';
+    toggleEl.style.cssText = 'display:flex; gap:8px; margin-bottom:16px; margin-top:24px;';
     containerPai.appendChild(toggleEl);
 
     gridListas = document.createElement('div');
@@ -458,7 +467,6 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
 
   renderImpactoChart(d, sumCairam, sumCresceram);
 
-  // Configura o botão de relatório geral (PDF)
   const btnRelatorio = document.getElementById('btn-relatorio-mom');
   if (btnRelatorio) {
     btnRelatorio.onclick = () => {
@@ -758,22 +766,12 @@ window._imprimirListaMoM = function(tipo) {
   let listaOriginal = [];
   let titulo = '';
 
-  if (tipo === 'perdidos') {
-    listaOriginal = d.perdidos;
-    titulo = 'Clientes Perdidos (Zeraram)';
-  } else if (tipo === 'cairam') {
-    listaOriginal = d.cairam;
-    titulo = 'Clientes em Queda';
-  } else if (tipo === 'novos') {
-    listaOriginal = d.novos;
-    titulo = 'Novos / Reativados';
-  } else if (tipo === 'cresceram') {
-    listaOriginal = d.cresceram;
-    titulo = 'Clientes em Aumento';
-  }
+  if (tipo === 'perdidos') { listaOriginal = d.perdidos; titulo = 'Clientes Perdidos (Zeraram)'; }
+  else if (tipo === 'cairam') { listaOriginal = d.cairam; titulo = 'Clientes em Queda'; }
+  else if (tipo === 'novos') { listaOriginal = d.novos; titulo = 'Novos / Reativados'; }
+  else if (tipo === 'cresceram') { listaOriginal = d.cresceram; titulo = 'Clientes em Aumento'; }
 
   const lista = (listaOriginal || []).filter(c => !c.isAjuste);
-
   const selVend = document.getElementById('mom-vendedor');
   const selMes = document.getElementById('mom-mes');
   const selCidade = document.getElementById('mom-cidade');
@@ -801,6 +799,370 @@ window._imprimirListaMoM = function(tipo) {
   });
 
   html += '</tbody></table>';
-
   imprimirHTML(titulo, subTitulo, html);
 };
+
+// ============================================================
+// 3. SUBTAB INTELIGÊNCIA GEOGRÁFICA (ATUALIZADA)
+// ============================================================
+
+// FUNÇÕES AUXILIARES DE PERÍODO
+function getMesesRange(mesStr, tipo) {
+    const [ano, mes] = mesStr.split('-').map(Number);
+    let startMes = 1, endMes = 12;
+    
+    if (tipo === 'mes') { startMes = mes; endMes = mes; }
+    else if (tipo === 'trimestre') {
+        const q = Math.ceil(mes / 3);
+        startMes = (q - 1) * 3 + 1;
+        endMes = q * 3;
+    } else if (tipo === 'semestre') {
+        const s = Math.ceil(mes / 6);
+        startMes = (s - 1) * 6 + 1;
+        endMes = s * 6;
+    }
+    
+    const res = [];
+    for (let m = startMes; m <= endMes; m++) {
+        res.push(ano + '-' + String(m).padStart(2, '0'));
+    }
+    return res;
+}
+
+function getMesesAnterior(mesStr, tipo) {
+    const [ano, mes] = mesStr.split('-').map(Number);
+    let prevAno = ano, prevMes = mes;
+    
+    if (tipo === 'mes') { prevMes--; if (prevMes === 0) { prevMes = 12; prevAno--; } }
+    else if (tipo === 'trimestre') { prevMes -= 3; if (prevMes <= 0) { prevMes += 12; prevAno--; } }
+    else if (tipo === 'semestre') { prevMes -= 6; if (prevMes <= 0) { prevMes += 12; prevAno--; } }
+    else if (tipo === 'ano') { prevAno--; }
+    
+    return getMesesRange(prevAno + '-' + String(prevMes).padStart(2, '0'), tipo);
+}
+
+function renderAnaliseGeo() {
+  const selMes = document.getElementById('geo-mes');
+  const selTipo = document.getElementById('geo-periodo-tipo');
+  const selCidade = document.getElementById('geo-cidade');
+  if (!selMes || !selTipo || !selCidade) return;
+
+  // Popular selects na primeira vez
+  if (selMes.options.length === 0) {
+    let opts = '';
+    const hj = new Date();
+    for (let i = 0; i < 12; i++) { // Aumentei para 12 meses
+      const d = new Date(hj.getFullYear(), hj.getMonth() - i, 1);
+      const val = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      const label = d.toLocaleString('pt-BR', { month: 'long', year: 'numeric' }).toUpperCase();
+      opts += `<option value="${val}">${label}</option>`;
+    }
+    selMes.innerHTML = opts;
+
+    let cidadesSet = new Set();
+    state.clientes.forEach(c => { if (c.cidade && c.cidade !== '_' && normalizarNomeCliente(c.cidade) !== 'SEM CIDADE') cidadesSet.add(c.cidade.trim()); });
+    (state.clientesImportacoes || []).forEach(ci => { if (ci.cidade && ci.cidade !== '_' && normalizarNomeCliente(ci.cidade) !== 'SEM CIDADE') cidadesSet.add(ci.cidade.trim()); });
+    
+    let optsC = '<option value="">Todas as cidades</option>';
+    Array.from(cidadesSet).sort().forEach(cid => {
+      optsC += `<option value="${escapeHtml(cid)}">${escapeHtml(cid)}</option>`;
+    });
+    selCidade.innerHTML = optsC;
+  }
+  
+  if (selMes.dataset.hasListener !== 'true') {
+    selMes.onchange = () => renderAnaliseGeo();
+    selTipo.onchange = () => renderAnaliseGeo();
+    selCidade.onchange = () => renderAnaliseGeo();
+    selMes.dataset.hasListener = 'true';
+  }
+
+  const mesRef = selMes.value;
+  const tipo = selTipo.value;
+  const cidadeFiltro = selCidade.value;
+
+  const mesesAt = getMesesRange(mesRef, tipo);
+  const mesesAnt = getMesesAnterior(mesRef, tipo);
+
+  const cidadesAt = {};
+  const cidadesAnt = {};
+
+  // OTIMIZAÇÃO E CORREÇÃO "SEM CIDADE"
+  const clientesPorNomeNorm = {};
+  state.clientes.forEach(c => {
+    if (c.nome) clientesPorNomeNorm[normalizarNomeCliente(c.nome)] = c;
+  });
+
+  const clientesPorCidade = {};
+  state.clientes.forEach(c => {
+    const cid = c.cidade || 'MARABÁ'; // fallback
+    const cidNorm = normalizarNomeCliente(cid);
+    clientesPorCidade[cidNorm] = (clientesPorCidade[cidNorm] || 0) + 1;
+  });
+
+  const ci = state.clientesImportacoes || [];
+  
+  if (ci.length > 0) {
+    ci.forEach(r => {
+      if (!r.periodoIni) return;
+      const pIni = r.periodoIni.slice(0, 7);
+      
+      let cid = r.cidade;
+      // CORREÇÃO AQUI: Se está vazio, é '_', ou é "Sem Cidade", vira Marabá
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') {
+          const cli = clientesPorNomeNorm[normalizarNomeCliente(r.nome)];
+          cid = (cli && cli.cidade) ? cli.cidade : 'MARABÁ';
+      }
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = 'MARABÁ';
+      
+      if (cidadeFiltro && normalizarNomeCliente(cid) !== normalizarNomeCliente(cidadeFiltro)) return;
+
+      if (mesesAt.includes(pIni)) cidadesAt[cid] = (cidadesAt[cid] || 0) + (r.valor || 0);
+      if (mesesAnt.includes(pIni)) cidadesAnt[cid] = (cidadesAnt[cid] || 0) + (r.valor || 0);
+    });
+  } else {
+    // Fallback para state.cidades
+    state.cidades.forEach(c => {
+        if (!c.mesKey) return;
+        let cid = c.nome;
+        if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = 'MARABÁ';
+        if (cidadeFiltro && normalizarNomeCliente(cid) !== normalizarNomeCliente(cidadeFiltro)) return;
+
+        if (mesesAt.includes(c.mesKey)) cidadesAt[cid] = (cidadesAt[cid] || 0) + (c.totalValor || 0);
+        if (mesesAnt.includes(c.mesKey)) cidadesAnt[cid] = (cidadesAnt[cid] || 0) + (c.totalValor || 0);
+    });
+  }
+
+  const arrayCidades = Object.keys(cidadesAt).map(nome => ({
+    nome,
+    valor: cidadesAt[nome],
+    anterior: cidadesAnt[nome] || 0,
+    delta: cidadesAt[nome] - (cidadesAnt[nome] || 0)
+  })).sort((a, b) => b.valor - a.valor).slice(0, 10);
+
+  // Ajusta o título se estiver filtrado
+  const tituloBarras = document.getElementById('geo-titulo-barras');
+  if (tituloBarras) {
+      tituloBarras.textContent = cidadeFiltro ? `Faturamento: ${cidadeFiltro}` : 'Top 10 Cidades (Faturamento)';
+  }
+
+  // Gráfico de Barras
+  const ctxBar = document.getElementById('chart-geo-barras');
+  if (ctxBar && typeof Chart !== 'undefined') {
+    if (chartGeoBarrasInstance) chartGeoBarrasInstance.destroy();
+    
+    chartGeoBarrasInstance = new Chart(ctxBar, {
+      type: 'bar',
+      data: {
+        labels: arrayCidades.map(c => c.nome),
+        datasets: [{
+          label: 'Faturamento',
+          data: arrayCidades.map(c => c.valor),
+          backgroundColor: arrayCidades.map(c => c.delta >= 0 ? '#16a34a' : '#dc2626'),
+          borderRadius: 4
+        }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: { 
+          y: { ticks: { callback: v => 'R$ ' + (v/1000).toFixed(0) + 'k' } },
+          x: { grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  // Gráfico de Evolução (Top 3 Cidades)
+  const top3 = arrayCidades.slice(0, 3).map(c => c.nome);
+  const labelsMeses = [];
+  const datasetsLinhas = top3.map((nome, i) => ({
+    label: nome,
+    data: [],
+    borderColor: ['#2563eb', '#f59e0b', '#10b981'][i],
+    tension: 0.3,
+    borderWidth: 2
+  }));
+
+  const historicoCidades = {};
+  if (ci.length > 0) {
+    ci.forEach(r => {
+      if (!r.periodoIni) return;
+      const mk = r.periodoIni.slice(0, 7);
+      let cid = r.cidade;
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') {
+        const cli = clientesPorNomeNorm[normalizarNomeCliente(r.nome)];
+        cid = (cli && cli.cidade) ? cli.cidade : 'MARABÁ';
+      }
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = 'MARABÁ';
+      
+      if (cidadeFiltro && normalizarNomeCliente(cid) !== normalizarNomeCliente(cidadeFiltro)) return;
+
+      if (!historicoCidades[cid]) historicoCidades[cid] = {};
+      historicoCidades[cid][mk] = (historicoCidades[cid][mk] || 0) + (r.valor || 0);
+    });
+  } else {
+    state.cidades.forEach(c => {
+      if (!c.mesKey) return;
+      let cid = c.nome;
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = 'MARABÁ';
+      if (cidadeFiltro && normalizarNomeCliente(cid) !== normalizarNomeCliente(cidadeFiltro)) return;
+
+      if (!historicoCidades[cid]) historicoCidades[cid] = {};
+      historicoCidades[cid][c.mesKey] = (historicoCidades[cid][c.mesKey] || 0) + (c.totalValor || 0);
+    });
+  }
+
+  // Mostrar os últimos 6 meses no gráfico de linha (ou os meses do período se for menor)
+  let labelsLine = [];
+  let numMeses = tipo === 'mes' ? 6 : (tipo === 'trimestre' ? 3 : (tipo === 'semestre' ? 6 : 12));
+  
+  // Se for período específico (trimestre/ano), mostramos os meses daquele período.
+  // Mas para manter uma visão de "Evolução", vou pegar os últimos N meses até o mês de referência.
+  const [anoRef, mesRefNum] = mesRef.split('-').map(Number);
+  for (let i = numMeses - 1; i >= 0; i--) {
+    const d = new Date(anoRef, mesRefNum - 1 - i, 1);
+    const mk = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    labelsLine.push({ label: d.toLocaleString('pt-BR', { month: 'short' }).toUpperCase(), mk });
+  }
+
+  labelsLine.forEach(item => {
+    top3.forEach((nome, idx) => {
+      const val = (historicoCidades[nome] && historicoCidades[nome][item.mk]) ? historicoCidades[nome][item.mk] : 0;
+      datasetsLinhas[idx].data.push(val);
+    });
+  });
+
+  const ctxLine = document.getElementById('chart-geo-linhas');
+  if (ctxLine && typeof Chart !== 'undefined') {
+    if (chartGeoLinhasInstance) chartGeoLinhasInstance.destroy();
+    
+    chartGeoLinhasInstance = new Chart(ctxLine, {
+      type: 'line',
+      data: { labels: labelsLine.map(l => l.label), datasets: datasetsLinhas },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        plugins: { legend: { position: 'top', labels: { usePointStyle: true, boxWidth: 8 } } },
+        scales: { 
+          y: { ticks: { callback: v => 'R$ ' + (v/1000).toFixed(0) + 'k' } },
+          x: { grid: { display: false } }
+        }
+      }
+    });
+  }
+
+  // Tabela de Risco/Oportunidade
+  const tbody = document.getElementById('tbody-geo-tabela');
+  if (tbody) {
+    const todasCidades = Array.from(new Set([...Object.keys(cidadesAt), ...Object.keys(cidadesAnt)]));
+    
+    const tabelaDados = todasCidades.map(nome => {
+      const valor = cidadesAt[nome] || 0;
+      const anterior = cidadesAnt[nome] || 0;
+      const delta = valor - anterior;
+      const clientes = clientesPorCidade[normalizarNomeCliente(nome)] || 0;
+      return { nome, valor, anterior, delta, clientes };
+    }).filter(c => Math.abs(c.delta) > 0).sort((a,b) => Math.abs(b.delta) - Math.abs(a.delta));
+
+    if (tabelaDados.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:20px; color:#888;">Nenhuma variação encontrada para este filtro.</td></tr>';
+    } else {
+        tbody.innerHTML = tabelaDados.map(c => {
+          const isCresc = c.delta > 0;
+          const cor = isCresc ? 'var(--af-verde)' : 'var(--af-vermelho)';
+          const status = isCresc ? '🟢 Oportunidade / Crescimento' : '🔴 Risco / Queda';
+          
+          return `
+            <tr>
+              <td><strong>${escapeHtml(c.nome)}</strong></td>
+              <td class="num">${fmtBRL(c.anterior)}</td>
+              <td class="num">${fmtBRL(c.valor)}</td>
+              <td class="num" style="color:${cor}; font-weight:bold;">${isCresc ? '+' : ''}${fmtBRL(c.delta)}</td>
+              <td class="num">${c.clientes}</td>
+              <td>${status}</td>
+            </tr>
+          `;
+        }).join('');
+    }
+  }
+}
+
+// ============================================================
+// 4. SUBTAB MAPA DE CALOR
+// ============================================================
+function renderAnaliseHeatmap() {
+  const selAno = document.getElementById('heatmap-ano');
+  if (!selAno) return;
+
+  if (selAno.options.length === 0) {
+    const hj = new Date();
+    let opts = '';
+    for (let i = 0; i < 3; i++) {
+      const val = hj.getFullYear() - i;
+      opts += `<option value="${val}">${val}</option>`;
+    }
+    selAno.innerHTML = opts;
+  }
+  
+  if (selAno.dataset.hasListener !== 'true') {
+    selAno.onchange = () => renderAnaliseHeatmap();
+    selAno.dataset.hasListener = 'true';
+  }
+
+  const ano = parseInt(selAno.value, 10);
+  const meses = ['JAN','FEV','MAR','ABR','MAI','JUN','JUL','AGO','SET','OUT','NOV','DEZ'];
+  
+  const vendedores = state.vendedores.filter(v => {
+    if (v.papel === 'administrativo') return false;
+    if (v.ativo) return true;
+    return state.lancamentos.some(l => l.vendedor === v.id && l.data.startsWith(ano + '-'));
+  });
+
+  const matriz = {};
+  vendedores.forEach(v => { matriz[v.id] = Array(12).fill(0); });
+
+  let maxVal = 0;
+  state.lancamentos.forEach(l => {
+    if (!l.data.startsWith(ano + '-')) return;
+    if (!matriz[l.vendedor]) return;
+    const m = parseInt(l.data.slice(5, 7), 10) - 1;
+    matriz[l.vendedor][m] += (l.valor || 0);
+    if (matriz[l.vendedor][m] > maxVal) maxVal = matriz[l.vendedor][m];
+  });
+
+  vendedores.sort((a, b) => {
+    const totalA = matriz[a.id].reduce((s, v) => s + v, 0);
+    const totalB = matriz[b.id].reduce((s, v) => s + v, 0);
+    return totalB - totalA;
+  });
+
+  const table = document.getElementById('tabela-heatmap');
+  if (!table) return;
+
+  let html = '<thead><tr><th style="width: 200px; text-align: left; padding: 8px;">VENDEDOR</th>';
+  meses.forEach(m => { html += `<th>${m}</th>`; });
+  html += '</tr></thead><tbody>';
+
+  vendedores.forEach(v => {
+    html += `<tr><td class="heatmap-row-header">${escapeHtml(v.nome)}</td>`;
+    for (let i = 0; i < 12; i++) {
+      const val = matriz[v.id][i];
+      const opacidade = maxVal > 0 ? Math.max(0.05, val / maxVal) : 0.05;
+      const bg = val > 0 ? `rgba(11, 11, 11, ${opacidade})` : 'rgba(241, 245, 249, 1)';
+      const corTexto = opacidade > 0.4 ? '#fff' : '#64748b';
+      const displayVal = val > 0 ? (val >= 1000 ? (val/1000).toFixed(0) + 'k' : val.toFixed(0)) : '-';
+
+      html += `
+        <td>
+          <div class="heatmap-cell" style="background:${bg}; color:${corTexto};" title="${v.nome} em ${meses[i]}: ${fmtBRL(val)}">
+            ${displayVal}
+          </div>
+        </td>
+      `;
+    }
+    html += '</tr>';
+  });
+
+  html += '</tbody>';
+  table.innerHTML = html;
+}
