@@ -216,100 +216,114 @@ function importar324Single(file, filialId, done) {
   r.readAsArrayBuffer(file);
 }
 
-function importar324Multi(files, filialId, done) {
+async function importar324Multi(files, filialId, done) {
   const st = document.getElementById('erp-status');
   if (st) {
     st.style.color = '#64748b';
     st.textContent = 'Lendo ' + files.length + ' arquivo(s)...';
   }
 
-  const promessas = files.map(f => new Promise(resolve => {
-    const r = new FileReader();
-    r.onload = function (evt) {
-      try {
-        const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
-        const result = processar324(wb, filialId);
-        if (result && !result.erro) result._arquivo = f.name;
-        resolve(result || { erro: 'vazio', _arquivo: f.name });
-      } catch (e) {
-        resolve({ erro: e.message, _arquivo: f.name });
-      }
-    };
-    r.readAsArrayBuffer(f);
-  }));
+  const resultados = [];
+  
+  // Processa um por um para não travar a memória do navegador
+  for (let i = 0; i < files.length; i++) {
+    if (st) st.textContent = `⏳ Lendo arquivo ${i + 1} de ${files.length}...`;
+    
+    // Pequeno delay para o navegador respirar e atualizar o texto na tela
+    await new Promise(resolve => setTimeout(resolve, 50));
 
-  Promise.all(promessas).then(resultados => {
-    const validos = resultados.filter(x => !x.erro && x.clientes && x.clientes.length > 0);
-    if (!validos.length) {
-      if (st) {
-        st.style.color = '#dc2626';
-        st.textContent = '⚠ Nenhum arquivo válido.';
-      }
-      toast('⚠ Nenhum arquivo válido.', 3000);
-      return done();
+    const f = files[i];
+    try {
+      const result = await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = function (evt) {
+          try {
+            const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+            const res = processar324(wb, filialId);
+            if (res && !res.erro) res._arquivo = f.name;
+            resolve(res || { erro: 'vazio', _arquivo: f.name });
+          } catch (e) {
+            resolve({ erro: e.message, _arquivo: f.name });
+          }
+        };
+        r.readAsArrayBuffer(f);
+      });
+      resultados.push(result);
+    } catch (e) {
+      resultados.push({ erro: e.message, _arquivo: f.name });
     }
+  }
 
-    const cliMap = {};
-    validos.forEach(res => {
-      const pIni = res.dataInicio || res.dataFim || '';
-      const pFim = res.dataFim || res.dataInicio || '';
-      (res.clientes || []).forEach(c => {
-        const k = normalizarNomeCliente(c.nome) + '|' + pIni + '|' + pFim;
-        if (!cliMap[k]) cliMap[k] = Object.assign({}, c, { periodoIni: pIni, periodoFim: pFim });
-        else cliMap[k] = mesclarCliente(cliMap[k], c);
-      });
-    });
-    const clientes = Object.values(cliMap);
-
-    const prodMap = {};
-    validos.forEach(res => {
-      (res.produtos || []).forEach(p => {
-        if (!prodMap[p.codigo]) prodMap[p.codigo] = Object.assign({}, p);
-        else prodMap[p.codigo] = mesclarProduto(prodMap[p.codigo], p);
-      });
-    });
-    const produtos = Object.values(prodMap);
-
-    const lancamentos = [];
-    const naoId = {};
-    let allVendasItens = [];
-    let primeiroMes = '';
-
-    validos.forEach(res => {
-      if (res.resumoVendedores) {
-        const data = res.dataFim || res.dataInicio;
-        if (!data) return;
-        if (!primeiroMes) primeiroMes = data.slice(0, 7);
-        Object.keys(res.resumoVendedores).forEach(vid => {
-          const rv = res.resumoVendedores[vid];
-          if (!rv.faturado && !rv.pedidos) return;
-          lancamentos.push({
-            data, vendedor: vid,
-            valor: rv.faturado || 0, pedidos: rv.pedidos || 0,
-            obs: 'Importado ' + res._arquivo
-          });
-        });
-      }
-      if (res.vendasItens) allVendasItens = allVendasItens.concat(res.vendasItens);
-      if (res.vendedoresNaoIdentificados) Object.assign(naoId, res.vendedoresNaoIdentificados);
-    });
-
-    basesPreview.clientes = clientes;
-    basesPreview.produtos = produtos;
-    basesPreview.lancamentosMulti = lancamentos;
-    basesPreview.vendasItens = allVendasItens;
-    basesPreview.mesVendasItens = primeiroMes;
-    basesPreview.filialImport = filialId;
-    basesPreview.vendedoresNaoIdentificados = naoId;
-
+  const validos = resultados.filter(x => !x.erro && x.clientes && x.clientes.length > 0);
+  if (!validos.length) {
     if (st) {
-      st.style.color = '#16a34a';
-      st.textContent = '✓ ' + validos.length + ' arquivos · ' + clientes.length + ' clientes · ' + produtos.length + ' produtos · ' + allVendasItens.length + ' itens';
+      st.style.color = '#dc2626';
+      st.textContent = '⚠ Nenhum arquivo válido.';
     }
-    toast('✓ ' + validos.length + ' arquivos lidos!', 3000);
-    renderBasesStatus();
-    done();
+    toast('⚠ Nenhum arquivo válido.', 3000);
+    return done();
+  }
+
+  const cliMap = {};
+  validos.forEach(res => {
+    const pIni = res.dataInicio || res.dataFim || '';
+    const pFim = res.dataFim || res.dataInicio || '';
+    (res.clientes || []).forEach(c => {
+      const k = normalizarNomeCliente(c.nome) + '|' + pIni + '|' + pFim;
+      if (!cliMap[k]) cliMap[k] = Object.assign({}, c, { periodoIni: pIni, periodoFim: pFim });
+      else cliMap[k] = mesclarCliente(cliMap[k], c);
+    });
   });
+  const clientes = Object.values(cliMap);
+
+  const prodMap = {};
+  validos.forEach(res => {
+    (res.produtos || []).forEach(p => {
+      if (!prodMap[p.codigo]) prodMap[p.codigo] = Object.assign({}, p);
+      else prodMap[p.codigo] = mesclarProduto(prodMap[p.codigo], p);
+    });
+  });
+  const produtos = Object.values(prodMap);
+
+  const lancamentos = [];
+  const naoId = {};
+  let allVendasItens = [];
+  let primeiroMes = '';
+
+  validos.forEach(res => {
+    if (res.resumoVendedores) {
+      const data = res.dataFim || res.dataInicio;
+      if (!data) return;
+      if (!primeiroMes) primeiroMes = data.slice(0, 7);
+      Object.keys(res.resumoVendedores).forEach(vid => {
+        const rv = res.resumoVendedores[vid];
+        if (!rv.faturado && !rv.pedidos) return;
+        lancamentos.push({
+          data, vendedor: vid,
+          valor: rv.faturado || 0, pedidos: rv.pedidos || 0,
+          obs: 'Importado ' + res._arquivo
+        });
+      });
+    }
+    if (res.vendasItens) allVendasItens = allVendasItens.concat(res.vendasItens);
+    if (res.vendedoresNaoIdentificados) Object.assign(naoId, res.vendedoresNaoIdentificados);
+  });
+
+  basesPreview.clientes = clientes;
+  basesPreview.produtos = produtos;
+  basesPreview.lancamentosMulti = lancamentos;
+  basesPreview.vendasItens = allVendasItens;
+  basesPreview.mesVendasItens = primeiroMes;
+  basesPreview.filialImport = filialId;
+  basesPreview.vendedoresNaoIdentificados = naoId;
+
+  if (st) {
+    st.style.color = '#16a34a';
+    st.textContent = '✓ ' + validos.length + ' arquivos · ' + clientes.length + ' clientes · ' + produtos.length + ' produtos · ' + allVendasItens.length + ' itens';
+  }
+  toast('✓ ' + validos.length + ' arquivos lidos!', 3000);
+  renderBasesStatus();
+  done();
 }
 
 export function processar324(wb, filialId) {
@@ -395,7 +409,7 @@ export function processar324(wb, filialId) {
 
       if (!vend && nomeLimpo) {
         if (!vendedoresNaoIdentificados[nomeLimpo]) {
-          vendedoresNaoIdentificados[nomeLimpo] = { faturado: 0, pedidos: 0 };
+          vendedoresNaoIdentificados[nomeLimpo] = { faturado: 0, _ped: {} };
         }
       }
       continue;
@@ -408,15 +422,13 @@ export function processar324(wb, filialId) {
         pri.indexOf('MAXDATA') >= 0 || pri.indexOf('EMISSÃO') >= 0 ||
         pri.indexOf('FILTROS') >= 0 || pri.indexOf('PERÍODO') >= 0) continue;
 
+    // OTIMIZAÇÃO: Checa se as colunas existem antes de tentar processar números
     const nc = r[COL_CLIENTE];
     const cod = r[COL_PRODUTO];
     const desc = r[COL_DESCRICAO];
-    const qt = parseValorBR(r[COL_QTDE]);
-    const tcd = parseValorBR(r[COL_TOTAL_CDESC]);
 
     if (nc == null || cod == null || desc == null) continue;
-    if (isNaN(tcd)) continue;
-
+    
     const descStr = String(desc || '').trim();
     if (!descStr || descStr === '—' || descStr === '-') continue;
 
@@ -424,9 +436,19 @@ export function processar324(wb, filialId) {
     const cs = String(cod).trim();
     if (!ncStr || ncStr.length < 3) continue;
 
-    const cliId = 'cli_' + ncStr.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40);
+    // OTIMIZAÇÃO: Só converte os valores se a linha for válida
+    const qt = parseValorBR(r[COL_QTDE]);
+    const tcd = parseValorBR(r[COL_TOTAL_CDESC]);
+    if (isNaN(tcd)) continue;
 
-    if (!clientes[ncStr]) {
+    let cl = clientes[ncStr];
+    let cliId, cliNorm;
+
+    // OTIMIZAÇÃO: Se o cliente já existe, reaproveita os dados calculados
+    if (!cl) {
+      cliId = 'cli_' + ncStr.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40);
+      cliNorm = normalizarNomeCliente(ncStr);
+      
       let codigoCli = null;
       let nomeCli = ncStr;
       
@@ -436,7 +458,7 @@ export function processar324(wb, filialId) {
         nomeCli = mCli[2].trim();
       }
 
-      clientes[ncStr] = {
+      cl = {
         id: cliId, 
         nome: nomeCli, 
         codigo: codigoCli, 
@@ -445,13 +467,17 @@ export function processar324(wb, filialId) {
         periodoIni, periodoFim,
         valorTotal: 0, numCompras: 0,
         ultimaCompra: null, primeiraCompra: null,
-        linhas: 0, _datas: []
+        linhas: 0, _datas: [],
+        _cliNorm: cliNorm // Guarda para não precisar recalcular nas próximas linhas
       };
+      clientes[ncStr] = cl;
       vendasPorCliente[cliId] = {};
       comprasDatasPorCliente[cliId] = {};
+    } else {
+      cliId = cl.id;
+      cliNorm = cl._cliNorm;
     }
 
-    const cl = clientes[ncStr];
     cl.valorTotal += tcd;
     cl.linhas += 1;
 
@@ -462,17 +488,20 @@ export function processar324(wb, filialId) {
     if (numVendaLinha != null) vendasPorCliente[cliId][String(numVendaLinha)] = true;
     comprasDatasPorCliente[cliId][dRef] = true;
 
-    if (!produtos[cs]) {
-      produtos[cs] = {
+    // OTIMIZAÇÃO: Produto
+    let p = produtos[cs];
+    if (!p) {
+      p = {
         id: 'prod_' + cs, codigo: cs, descricao: descStr,
         fabricante: '', qtdVendida: 0, valorVendido: 0,
         estoqueAtual: null, estoqueMinimo: null,
         filialId: filialId
       };
+      produtos[cs] = p;
     }
 
-    produtos[cs].qtdVendida += (isNaN(qt) ? 0 : qt);
-    produtos[cs].valorVendido += tcd;
+    p.qtdVendida += (isNaN(qt) ? 0 : qt);
+    p.valorVendido += tcd;
     totalLinhas++;
 
     if (vend) {
@@ -484,16 +513,15 @@ export function processar324(wb, filialId) {
         resumoVendedores[vend.id].pedidosSet[String(numVendaLinha)] = true;
       }
     } else if (nomeVendOriginal) {
+      if (!vendedoresNaoIdentificados[nomeVendOriginal]) {
+          vendedoresNaoIdentificados[nomeVendOriginal] = { faturado: 0, _ped: {} };
+      }
       vendedoresNaoIdentificados[nomeVendOriginal].faturado += tcd;
       if (numVendaLinha != null) {
-        if (!vendedoresNaoIdentificados[nomeVendOriginal]._ped) {
-          vendedoresNaoIdentificados[nomeVendOriginal]._ped = {};
-        }
         vendedoresNaoIdentificados[nomeVendOriginal]._ped[String(numVendaLinha)] = true;
       }
     }
 
-    const cliNorm = normalizarNomeCliente(ncStr);
     const vendId = vend ? vend.id : null;
     const keyVI = periodoIni + '|' + periodoFim + '|' + cliNorm + '|' + cs + '|' + (vendId || 'x');
     if (!vendasItensMap[keyVI]) {
@@ -521,6 +549,7 @@ export function processar324(wb, filialId) {
     const setV = vendasPorCliente[c.id] || {};
     c.numCompras = Object.keys(setV).length || c.linhas || 1;
     delete c.linhas;
+    delete c._cliNorm; // Limpa o cache para não enviar lixo pro banco
 
     c._datas = [dRef];
     const datasU = Object.keys(comprasDatasPorCliente[c.id] || {}).sort();
