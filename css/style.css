@@ -489,3 +489,16 @@ body {
   justify-content: flex-end;
   gap: 12px;
 }
+/* Ajuste da Logo no Menu Lateral */
+.sidebar-header {
+  border-bottom: 1px solid #222; /* Uma linha sutil para separar a logo do menu */
+}
+
+.sidebar-header img {
+  filter: drop-shadow(0px 2px 4px rgba(0, 0, 0, 0.5)); /* Dá um leve relevo */
+  transition: transform 0.2s;
+}
+
+.sidebar-header img:hover {
+  transform: scale(1.05); /* Efeito de zoom de leve ao passar o mouse */
+}
