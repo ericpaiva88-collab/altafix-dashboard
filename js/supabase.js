@@ -390,7 +390,7 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
      if (c.nome) mapNomeExato[c.nome.trim()] = c;
   });
 
-  let atualizados = 0;
+  const paraAtualizar = [];
   const paraInserir = [];
 
   for (const c of lista) {
@@ -408,13 +408,13 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
      }
 
      if (target) {
-        await session.sb.from('clientes').update({
+        paraAtualizar.push({
+           id: target.id,
            codigo: c.codigo || target.codigo,
            cnpj: c.cnpj || target.cnpj,
            telefone: c.telefone || target.telefone,
            cidade: c.cidade || target.cidade
-        }).eq('id', target.id);
-        atualizados++;
+        });
      } else {
         paraInserir.push({
            filial_id: filialId,
@@ -434,15 +434,21 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
      }
   }
 
-  if (paraInserir.length > 0) {
-     for (let i = 0; i < paraInserir.length; i += 500) {
-        const chunk = paraInserir.slice(i, i + 500);
-        const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'filial_id,nome', ignoreDuplicates: true });
-        if (r.error) throw new Error('clientes base upsert: ' + r.error.message);
-     }
+  // OTIMIZAÇÃO: Atualiza em lotes
+  for (let i = 0; i < paraAtualizar.length; i += 500) {
+    const chunk = paraAtualizar.slice(i, i + 500);
+    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
+    if (r.error) console.warn('Erro update cadastro em lote:', r.error);
   }
 
-  return atualizados + paraInserir.length;
+  // OTIMIZAÇÃO: Insere em lotes
+  for (let i = 0; i < paraInserir.length; i += 500) {
+    const chunk = paraInserir.slice(i, i + 500);
+    const r = await session.sb.from('clientes').insert(chunk);
+    if (r.error) console.warn('Erro insert cadastro em lote:', r.error);
+  }
+
+  return paraAtualizar.length + paraInserir.length;
 }
 
 export function construirMapaVendedores() {
@@ -571,9 +577,6 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     };
   });
 
-  // =================================================================
-  // AQUI ESTÁ A CORREÇÃO DEFINITIVA: UPSERT EM VEZ DE DELETE + INSERT
-  // =================================================================
   const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
   const mapExistentes = {};
   (existentes.data || []).forEach(c => {
@@ -589,7 +592,6 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
      const target = mapExistentes[norm];
      if (target) {
         p.id = target.id;
-        // Preserva CNPJ, telefone, cidade e código se não vierem na planilha de vendas
         p.cnpj = p.cnpj || target.cnpj;
         p.telefone = p.telefone || target.telefone;
         p.cidade = p.cidade || target.cidade;
@@ -600,13 +602,15 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
      }
   });
 
-  for (const p of paraAtualizar) {
-     const { id, filial_id, nome, ...updates } = p;
-     const r = await session.sb.from('clientes').update(updates).eq('id', id);
-     if (r.error) console.warn('Erro update cliente', r.error);
-     total++;
+  // OTIMIZAÇÃO: Upsert em lotes de atualizações
+  for (let i = 0; i < paraAtualizar.length; i += 500) {
+    const chunk = paraAtualizar.slice(i, i + 500);
+    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
+    if (r.error) console.warn('Erro update clientes lote', r.error);
+    total += chunk.length;
   }
 
+  // OTIMIZAÇÃO: Insert em lotes de novos
   for (let i = 0; i < paraInserir.length; i += 500) {
     const chunk = paraInserir.slice(i, i + 500);
     const r = await session.sb.from('clientes').insert(chunk);

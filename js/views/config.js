@@ -35,11 +35,9 @@ export function setupConfig() {
   const btnTransferir = document.getElementById('btn-transferir-carteira');
   if (btnTransferir) {
     btnTransferir.onclick = async () => {
-      // MUDANÇA AQUI: Agora pega todos os vendedores, não só os ativos
       const todos = state.vendedores.filter(v => v.papel === 'vendedor' || v.papel === 'diretor');
       if (todos.length < 2) { toast('Precisa de pelo menos 2 vendedores cadastrados.'); return; }
 
-      // MUDANÇA AQUI: Adiciona um aviso visual "(Inativo)" para quem não está ativo
       const lista = todos.map((v, i) => {
         const status = v.ativo ? '' : ' (INATIVO)';
         return (i + 1) + ' - ' + v.nome + status;
@@ -243,10 +241,14 @@ export async function salvarBases() {
   }
 
   const btn = document.getElementById('btn-salvar-bases');
-  if(btn) { btn.disabled = true; btn.textContent = 'Sincronizando...'; }
+  if(btn) { btn.disabled = true; btn.textContent = 'Sincronizando (1/2)...'; }
 
   try {
     await sbSincronizarBasesPendentes();
+    
+    if(btn) btn.textContent = 'Baixando dados (2/2)...';
+    await new Promise(resolve => setTimeout(resolve, 100)); // Deixa a tela atualizar o texto
+    
     const dados = await sbCarregarTudo();
     aplicarDadosDoBanco(dados);
     derivarHistorico();
@@ -291,7 +293,6 @@ async function salvarMetasServidor() {
     const email = tr.querySelector('[data-field="email"]').value.trim();
     const filialId = tr.querySelector('[data-field="filialId"]').value;
     
-    // Tratamento para não salvar "NaN" caso o campo esteja vazio
     const metaInput = tr.querySelector('[data-field="meta"]').value;
     const metaVal = metaInput ? (parseValorBR(metaInput) || 0) : 0;
     
@@ -314,7 +315,6 @@ async function salvarMetasServidor() {
       id: orig.id, nome, email: email || null, filial_id: filialId, papel, ativo
     });
 
-    // Só envia para a tabela de metas se tiver valor (evita apagar metas existentes com 0)
     if (metaVal > 0 || metaTkt > 0) {
       metasDoMes.push({
         vendedor_id: orig.id, mes: mesRef,
@@ -324,7 +324,6 @@ async function salvarMetasServidor() {
   });
 
   try {
-    // 1. Atualiza Vendedores (ignorando erros individuais para não travar a meta)
     for (const v of vendedoresAtualizados) {
       const r = await session.sb.from('vendedores').update({
         nome: v.nome, email: v.email, filial_id: v.filial_id, papel: v.papel, ativo: v.ativo
@@ -332,9 +331,7 @@ async function salvarMetasServidor() {
       if (r.error) console.warn('Erro ao atualizar vendedor:', r.error);
     }
 
-    // 2. Atualiza Metas no Banco
     if (metasDoMes.length > 0) {
-      // Usa upsert (insere ou atualiza se já existir)
       const r = await session.sb.from('metas').upsert(metasDoMes, { 
         onConflict: 'vendedor_id, mes' 
       });
@@ -346,7 +343,6 @@ async function salvarMetasServidor() {
 
     toast('✓ Metas e vendedores salvos no servidor!');
     
-    // 3. Recarrega os dados para atualizar a tela
     const dados = await sbCarregarTudo();
     aplicarDadosDoBanco(dados);
     renderConfig();

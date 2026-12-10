@@ -32,6 +32,28 @@ export function filialParaImport(escopoAtual) {
   return ativas[idx].id;
 }
 
+// Gera uma impressão digital do arquivo para evitar duplicidade
+function gerarHashArquivo(arrayBuffer) {
+  let hash = 0;
+  const bytes = new Uint8Array(arrayBuffer);
+  const limite = Math.min(bytes.length, 10000);
+  for (let i = 0; i < limite; i++) {
+    hash = ((hash << 5) - hash) + bytes[i];
+    hash = hash & hash;
+  }
+  return hash.toString(16);
+}
+
+// Verifica se o período já tem dados no banco (evita duplicar faturamento)
+function checarPeriodoNoBanco(filialId, pIni, pFim) {
+  if (!pIni || !pFim) return false;
+  return state.lancamentos.some(l => 
+    l.filialId === filialId && 
+    l.data >= pIni && 
+    l.data <= pFim
+  );
+}
+
 // ============================================================
 // CADASTRO DE CLIENTES
 // ============================================================
@@ -68,7 +90,6 @@ export function importarCadastroClientes(entrada, escopoAtual) {
 
         const header = rows[headerIdx] || [];
         
-        // Encontra o índice exato de cada coluna baseado no nome
         const getIdx = (terms) => {
           for (let i = 0; i < header.length; i++) {
             const val = String(header[i] || '').toUpperCase();
@@ -124,7 +145,7 @@ export function importarCadastroClientes(entrada, escopoAtual) {
 }
 
 // ============================================================
-// 324 DETALHADO
+// 324 DETALHADO (COM AS TRAVAS DE SEGURANÇA)
 // ============================================================
 
 export function importar324(entrada, escopoAtual) {
@@ -148,7 +169,18 @@ function importar324Single(file, filialId, done) {
   const r = new FileReader();
   r.onload = function (evt) {
     try {
-      const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+      const buffer = evt.target.result;
+      const fileHash = gerarHashArquivo(buffer);
+
+      // TRAVA 1: Arquivo já lido nesta sessão
+      if (!basesPreview._hashesImportados) basesPreview._hashesImportados = new Set();
+      if (basesPreview._hashesImportados.has(fileHash)) {
+        if (st) { st.style.color = '#dc2626'; st.textContent = '⚠ Arquivo já foi lido nesta sessão.'; }
+        toast('⚠ Este arquivo já foi carregado. Vá em "Salvar e Sincronizar".', 4000);
+        return done();
+      }
+
+      const wb = XLSX.read(new Uint8Array(buffer), { type: 'array' });
       const result = processar324(wb, filialId);
 
       if (!result || result.erro || !result.clientes || result.clientes.length === 0) {
@@ -159,6 +191,20 @@ function importar324Single(file, filialId, done) {
         toast('⚠ ' + (result && result.erro ? result.erro : 'Sem dados'), 3000);
         return done();
       }
+
+      // TRAVA 2: Período já existe no banco
+      const pIni = result.dataInicio || result.dataFim;
+      const pFim = result.dataFim || result.dataInicio;
+      if (checarPeriodoNoBanco(filialId, pIni, pFim)) {
+        const continuar = confirm(`⚠️ ATENÇÃO: O período de ${fmtBR(pIni)} a ${fmtBR(pFim)} já possui lançamentos no sistema.\n\nDeseja SUBSTITUIR os dados antigos pelos novos deste arquivo?`);
+        if (!continuar) {
+          if (st) { st.style.color = '#f59e0b'; st.textContent = 'Importação cancelada pelo usuário.'; }
+          return done();
+        }
+      }
+
+      // Registra o hash como lido com sucesso
+      basesPreview._hashesImportados.add(fileHash);
 
       const lancamentos = [];
       const data = result.dataFim || result.dataInicio;
@@ -223,13 +269,13 @@ async function importar324Multi(files, filialId, done) {
     st.textContent = 'Lendo ' + files.length + ' arquivo(s)...';
   }
 
+  if (!basesPreview._hashesImportados) basesPreview._hashesImportados = new Set();
+
   const resultados = [];
+  let algumCancelado = false;
   
-  // Processa um por um para não travar a memória do navegador
   for (let i = 0; i < files.length; i++) {
     if (st) st.textContent = `⏳ Lendo arquivo ${i + 1} de ${files.length}...`;
-    
-    // Pequeno delay para o navegador respirar e atualizar o texto na tela
     await new Promise(resolve => setTimeout(resolve, 50));
 
     const f = files[i];
@@ -238,9 +284,32 @@ async function importar324Multi(files, filialId, done) {
         const r = new FileReader();
         r.onload = function (evt) {
           try {
-            const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+            const buffer = evt.target.result;
+            const fileHash = gerarHashArquivo(buffer);
+
+            // TRAVA 1
+            if (basesPreview._hashesImportados.has(fileHash)) {
+              resolve({ erro: 'Arquivo duplicado (já lido)', _arquivo: f.name });
+              return;
+            }
+
+            const wb = XLSX.read(new Uint8Array(buffer), { type: 'array' });
             const res = processar324(wb, filialId);
-            if (res && !res.erro) res._arquivo = f.name;
+            
+            if (res && !res.erro) {
+              // TRAVA 2
+              const pIni = res.dataInicio || res.dataFim;
+              const pFim = res.dataFim || res.dataInicio;
+              if (checarPeriodoNoBanco(filialId, pIni, pFim)) {
+                const continuar = confirm(`⚠️ O arquivo "${f.name}" tem dados do período ${fmtBR(pIni)} a ${fmtBR(pFim)} que já existem no sistema.\n\nDeseja substituir?`);
+                if (!continuar) {
+                  resolve({ erro: 'Cancelado pelo usuário', _arquivo: f.name });
+                  return;
+                }
+              }
+              basesPreview._hashesImportados.add(fileHash);
+              res._arquivo = f.name;
+            }
             resolve(res || { erro: 'vazio', _arquivo: f.name });
           } catch (e) {
             resolve({ erro: e.message, _arquivo: f.name });
@@ -258,7 +327,7 @@ async function importar324Multi(files, filialId, done) {
   if (!validos.length) {
     if (st) {
       st.style.color = '#dc2626';
-      st.textContent = '⚠ Nenhum arquivo válido.';
+      st.textContent = '⚠ Nenhum arquivo válido ou todos foram cancelados.';
     }
     toast('⚠ Nenhum arquivo válido.', 3000);
     return done();
@@ -422,7 +491,6 @@ export function processar324(wb, filialId) {
         pri.indexOf('MAXDATA') >= 0 || pri.indexOf('EMISSÃO') >= 0 ||
         pri.indexOf('FILTROS') >= 0 || pri.indexOf('PERÍODO') >= 0) continue;
 
-    // OTIMIZAÇÃO: Checa se as colunas existem antes de tentar processar números
     const nc = r[COL_CLIENTE];
     const cod = r[COL_PRODUTO];
     const desc = r[COL_DESCRICAO];
@@ -436,7 +504,6 @@ export function processar324(wb, filialId) {
     const cs = String(cod).trim();
     if (!ncStr || ncStr.length < 3) continue;
 
-    // OTIMIZAÇÃO: Só converte os valores se a linha for válida
     const qt = parseValorBR(r[COL_QTDE]);
     const tcd = parseValorBR(r[COL_TOTAL_CDESC]);
     if (isNaN(tcd)) continue;
@@ -444,7 +511,6 @@ export function processar324(wb, filialId) {
     let cl = clientes[ncStr];
     let cliId, cliNorm;
 
-    // OTIMIZAÇÃO: Se o cliente já existe, reaproveita os dados calculados
     if (!cl) {
       cliId = 'cli_' + ncStr.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40);
       cliNorm = normalizarNomeCliente(ncStr);
@@ -468,7 +534,7 @@ export function processar324(wb, filialId) {
         valorTotal: 0, numCompras: 0,
         ultimaCompra: null, primeiraCompra: null,
         linhas: 0, _datas: [],
-        _cliNorm: cliNorm // Guarda para não precisar recalcular nas próximas linhas
+        _cliNorm: cliNorm
       };
       clientes[ncStr] = cl;
       vendasPorCliente[cliId] = {};
@@ -488,7 +554,6 @@ export function processar324(wb, filialId) {
     if (numVendaLinha != null) vendasPorCliente[cliId][String(numVendaLinha)] = true;
     comprasDatasPorCliente[cliId][dRef] = true;
 
-    // OTIMIZAÇÃO: Produto
     let p = produtos[cs];
     if (!p) {
       p = {
@@ -549,7 +614,7 @@ export function processar324(wb, filialId) {
     const setV = vendasPorCliente[c.id] || {};
     c.numCompras = Object.keys(setV).length || c.linhas || 1;
     delete c.linhas;
-    delete c._cliNorm; // Limpa o cache para não enviar lixo pro banco
+    delete c._cliNorm;
 
     c._datas = [dRef];
     const datasU = Object.keys(comprasDatasPorCliente[c.id] || {}).sort();
