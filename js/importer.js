@@ -4,7 +4,7 @@
 
 import { state, basesPreview } from './state.js';
 import {
-  normalizarNomeCliente, parseValorBR, isoDate, diffDias, toast
+  normalizarNomeCliente, parseValorBR, isoDate, diffDias, toast, uiConfirm
 } from './utils.js';
 import { matchVendedor, mesclarCliente, mesclarProduto, escopoFilialAtiva } from './calc.js';
 
@@ -145,7 +145,7 @@ export function importarCadastroClientes(entrada, escopoAtual) {
 }
 
 // ============================================================
-// 324 DETALHADO (COM AS TRAVAS DE SEGURANÇA)
+// 324 DETALHADO
 // ============================================================
 
 export function importar324(entrada, escopoAtual) {
@@ -167,7 +167,7 @@ function importar324Single(file, filialId, done) {
   }
 
   const r = new FileReader();
-  r.onload = function (evt) {
+  r.onload = async function (evt) {
     try {
       const buffer = evt.target.result;
       const fileHash = gerarHashArquivo(buffer);
@@ -196,7 +196,7 @@ function importar324Single(file, filialId, done) {
       const pIni = result.dataInicio || result.dataFim;
       const pFim = result.dataFim || result.dataInicio;
       if (checarPeriodoNoBanco(filialId, pIni, pFim)) {
-        const continuar = confirm(`⚠️ ATENÇÃO: O período de ${fmtBR(pIni)} a ${fmtBR(pFim)} já possui lançamentos no sistema.\n\nDeseja SUBSTITUIR os dados antigos pelos novos deste arquivo?`);
+        const continuar = await uiConfirm(`O período de ${fmtBR(pIni)} a ${fmtBR(pFim)} já possui lançamentos no sistema.<br><br>Deseja <strong>SUBSTITUIR</strong> os dados antigos pelos novos deste arquivo?`, '⚠️ Atenção');
         if (!continuar) {
           if (st) { st.style.color = '#f59e0b'; st.textContent = 'Importação cancelada pelo usuário.'; }
           return done();
@@ -272,7 +272,6 @@ async function importar324Multi(files, filialId, done) {
   if (!basesPreview._hashesImportados) basesPreview._hashesImportados = new Set();
 
   const resultados = [];
-  let algumCancelado = false;
   
   for (let i = 0; i < files.length; i++) {
     if (st) st.textContent = `⏳ Lendo arquivo ${i + 1} de ${files.length}...`;
@@ -282,7 +281,7 @@ async function importar324Multi(files, filialId, done) {
     try {
       const result = await new Promise((resolve) => {
         const r = new FileReader();
-        r.onload = function (evt) {
+        r.onload = async function (evt) {
           try {
             const buffer = evt.target.result;
             const fileHash = gerarHashArquivo(buffer);
@@ -301,7 +300,7 @@ async function importar324Multi(files, filialId, done) {
               const pIni = res.dataInicio || res.dataFim;
               const pFim = res.dataFim || res.dataInicio;
               if (checarPeriodoNoBanco(filialId, pIni, pFim)) {
-                const continuar = confirm(`⚠️ O arquivo "${f.name}" tem dados do período ${fmtBR(pIni)} a ${fmtBR(pFim)} que já existem no sistema.\n\nDeseja substituir?`);
+                const continuar = await uiConfirm(`O arquivo "${f.name}" tem dados do período ${fmtBR(pIni)} a ${fmtBR(pFim)} que já existem no sistema.<br><br>Deseja substituir?`, '⚠️ Atenção');
                 if (!continuar) {
                   resolve({ erro: 'Cancelado pelo usuário', _arquivo: f.name });
                   return;

@@ -2,11 +2,13 @@
 // views/painel.js — Cockpit Comercial (Mês e Período)
 // ============================================================
 
-import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
-import { fmtBRL, fmtPct, escapeHtml, isoDate, inicioSemana, diffDias, copiarTexto, abrirWhatsApp, normalizarNomeCliente } from '../utils.js';
+import { state, ui, session } from '../state.js';
+import { fmtBRL, fmtPct, escapeHtml, isoDate, inicioSemana, diffDias, copiarTexto, abrirWhatsApp, normalizarNomeCliente, toast } from '../utils.js';
 import {
   mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor, calcPeriodo, calcVendedorPeriodo, ehDiaUtil
 } from '../calc.js';
+
+let chartMetaInstance = null;
 
 export function renderPainel() {
   const modo = ui.cockpitModo || 'mes';
@@ -15,29 +17,37 @@ export function renderPainel() {
   const selMes = document.getElementById('painel-mes-select');
   const divPeriodo = document.getElementById('painel-periodo-custom');
   
-  if (modo === 'mes') {
-    if (btnMes) { btnMes.style.background = '#fff'; btnMes.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnMes.style.color = 'var(--af-t1)'; }
-    if (btnPeriodo) { btnPeriodo.style.background = 'transparent'; btnPeriodo.style.boxShadow = 'none'; btnPeriodo.style.color = 'var(--af-t3)'; }
-    if (selMes) selMes.style.display = 'block';
-    if (divPeriodo) divPeriodo.style.display = 'none';
+  // SKELETON LOADING
+  const kpiEls = document.querySelectorAll('.grid-kpis .kpi-value, .grid-kpis .numero-grande');
+  kpiEls.forEach(el => { el.classList.add('skeleton', 'skeleton-text'); });
+
+  setTimeout(() => {
+    kpiEls.forEach(el => { el.classList.remove('skeleton', 'skeleton-text'); });
     
-    renderPainelMes();
-  } else {
-    if (btnPeriodo) { btnPeriodo.style.background = '#fff'; btnPeriodo.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnPeriodo.style.color = 'var(--af-t1)'; }
-    if (btnMes) { btnMes.style.background = 'transparent'; btnMes.style.boxShadow = 'none'; btnMes.style.color = 'var(--af-t3)'; }
-    if (selMes) selMes.style.display = 'none';
-    if (divPeriodo) divPeriodo.style.display = 'flex';
-    
-    if (!ui.cockpitDataIni) { const d = new Date(); d.setDate(1); ui.cockpitDataIni = isoDate(d); }
-    if (!ui.cockpitDataFim) { ui.cockpitDataFim = isoDate(new Date()); }
-    
-    const elIni = document.getElementById('painel-data-ini');
-    const elFim = document.getElementById('painel-data-fim');
-    if (elIni) elIni.value = ui.cockpitDataIni;
-    if (elFim) elFim.value = ui.cockpitDataFim;
-    
-    renderPainelPeriodo(ui.cockpitDataIni, ui.cockpitDataFim);
-  }
+    if (modo === 'mes') {
+      if (btnMes) { btnMes.style.background = '#fff'; btnMes.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnMes.style.color = 'var(--af-t1)'; }
+      if (btnPeriodo) { btnPeriodo.style.background = 'transparent'; btnPeriodo.style.boxShadow = 'none'; btnPeriodo.style.color = 'var(--af-t3)'; }
+      if (selMes) selMes.style.display = 'block';
+      if (divPeriodo) divPeriodo.style.display = 'none';
+      
+      renderPainelMes();
+    } else {
+      if (btnPeriodo) { btnPeriodo.style.background = '#fff'; btnPeriodo.style.boxShadow = '0 1px 3px rgba(0,0,0,0.1)'; btnPeriodo.style.color = 'var(--af-t1)'; }
+      if (btnMes) { btnMes.style.background = 'transparent'; btnMes.style.boxShadow = 'none'; btnMes.style.color = 'var(--af-t3)'; }
+      if (selMes) selMes.style.display = 'none';
+      if (divPeriodo) divPeriodo.style.display = 'flex';
+      
+      if (!ui.cockpitDataIni) { const d = new Date(); d.setDate(1); ui.cockpitDataIni = isoDate(d); }
+      if (!ui.cockpitDataFim) { ui.cockpitDataFim = isoDate(new Date()); }
+      
+      const elIni = document.getElementById('painel-data-ini');
+      const elFim = document.getElementById('painel-data-fim');
+      if (elIni) elIni.value = ui.cockpitDataIni;
+      if (elFim) elFim.value = ui.cockpitDataFim;
+      
+      renderPainelPeriodo(ui.cockpitDataIni, ui.cockpitDataFim);
+    }
+  }, 200); // 200ms de animação
 }
 
 function renderPainelMes() {
@@ -70,7 +80,6 @@ function renderPainelMes() {
       : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${meses[m]}/${a}`;
   }
 
-  // Atualiza os cards e restaura os títulos (caso venha do modo Período)
   const elFalta = document.getElementById('painel-falta');
   if (elFalta) {
     elFalta.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>FALTA</span>';
@@ -222,8 +231,6 @@ function renderPainelPeriodo(dataIni, dataFim) {
   const atencaoEl = document.getElementById('painel-acoes-container');
   if (atencaoEl) atencaoEl.innerHTML = '<div style="padding:32px; text-align:center; color:#888;">O radar de atenção é baseado no mês atual.</div>';
 }
-
-let chartMetaInstance = null;
 
 function renderGraficoMes(a, m, meta, vendedorId) {
   const ctx = document.getElementById('chart-meta-cockpit');
@@ -549,66 +556,70 @@ function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
   const el = document.getElementById('painel-acoes-container');
   if (!el) return;
 
-  let alertas = [];
+  // Skeleton temporário
+  el.innerHTML = '<div class="skeleton skeleton-box" style="height: 70px; margin-bottom: 8px;"></div><div class="skeleton skeleton-box" style="height: 70px;"></div>';
 
-  if (vendedorFoco) {
-    const d = calcVendedor(vendedorFoco, a, m);
-    const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
-    if (d.faturado < gap && d.faturado > 0) {
-      alertas.push({ tipo: 'vendedor', titulo: 'Atenção ao seu ritmo', desc: `${fmtBRL(gap - d.faturado)} atrás do esperado. Precisa de ${fmtBRL(d.metaDia)}/dia.`, peso: 999999 });
-    }
-    let clientesRisco = state.clientes.filter(c => c.vendedor === vendedorFoco.id && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 1000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 4);
-    clientesRisco.forEach(c => { alertas.push({ tipo: 'cliente', titulo: c.nome, desc: `${c.diasSemComprar} dias sem comprar. Valor: ${fmtBRL(c.valorMedioMensal)}/mês.`, peso: c.valorMedioMensal }); });
-  } else {
-    const dadosVendedores = fCalculada.dados || [];
-    dadosVendedores.filter(d => d.vendedor.papel === 'vendedor').forEach(d => {
+  setTimeout(() => {
+    let alertas = [];
+
+    if (vendedorFoco) {
+      const d = calcVendedor(vendedorFoco, a, m);
       const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
       if (d.faturado < gap && d.faturado > 0) {
-        alertas.push({ tipo: 'vendedor', titulo: d.vendedor.nome + ' está abaixo do ritmo', desc: `${fmtBRL(gap - d.faturado)} atrás. Precisa de ${fmtBRL(d.metaDia)}/dia.`, peso: gap - d.faturado, vendedorId: d.vendedor.id });
+        alertas.push({ tipo: 'vendedor', titulo: 'Atenção ao seu ritmo', desc: `${fmtBRL(gap - d.faturado)} atrás do esperado. Precisa de ${fmtBRL(d.metaDia)}/dia.`, peso: 999999 });
       }
-    });
-    let clientesRisco = state.clientes.filter(c => filialNoEscopo(c.filialId, ui.escopoAtual) && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 5000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 2);
-    clientesRisco.forEach(c => { alertas.push({ tipo: 'cliente', titulo: c.nome, desc: `${c.diasSemComprar} dias sem comprar. Valor: ${fmtBRL(c.valorMedioMensal)}/mês.`, peso: c.valorMedioMensal * 1.5, clienteObj: c }); });
-    alertas.sort((x, y) => y.peso - x.peso); alertas = alertas.slice(0, 5);
-  }
-
-  if (alertas.length === 0) { el.innerHTML = '<div style="padding:32px; text-align:center; color:#888;">Tudo tranquilo no radar.</div>'; return; }
-
-  el.innerHTML = alertas.map(al => {
-    let botoes = '';
-    if (al.tipo === 'vendedor' && al.vendedorId) {
-      botoes = `<button class="btn btn-sm" onclick="event.stopPropagation(); window._abrirFichaVendedor('${al.vendedorId}')">Ver Ficha</button>`;
-    } else if (al.tipo === 'cliente' && al.clienteObj) {
-      const tel = obterTelefoneCliente(al.clienteObj.nome);
-      
-      // LÓGICA DEFINITIVA DO WHATSAPP
-      let nomeVendedorZap = '';
-      if (session.vendedor && session.vendedor.papel !== 'diretor') {
-         nomeVendedorZap = session.vendedor.nome;
-      } else if (ui.modoVendedor) {
-         const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
-         if (vModo) nomeVendedorZap = vModo.nome;
-      } else {
-         const vendedorResp = state.vendedores.find(x => x.id === al.clienteObj.vendedor);
-         if (vendedorResp) nomeVendedorZap = vendedorResp.nome;
-      }
-      
-      if (tel) {
-        botoes += `<button class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(al.clienteObj.nome)}', '${escapeHtml(nomeVendedorZap)}')">💬 Zap</button>`;
-      }
-      botoes += `<button class="btn btn-sm" onclick="event.stopPropagation(); window._abrirModalLigacao(null, { empresa: '${escapeHtml(al.clienteObj.nome)}', cidade: '${escapeHtml(al.clienteObj.cidade)}', estado: '${escapeHtml(al.clienteObj.uf)}', vendedor: '${al.clienteObj.vendedor}' })">Ligar</button>`;
+      let clientesRisco = state.clientes.filter(c => c.vendedor === vendedorFoco.id && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 1000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 4);
+      clientesRisco.forEach(c => { alertas.push({ tipo: 'cliente', titulo: c.nome, desc: `${c.diasSemComprar} dias sem comprar. Valor: ${fmtBRL(c.valorMedioMensal)}/mês.`, peso: c.valorMedioMensal, clienteObj: c }); });
+    } else {
+      const dadosVendedores = fCalculada.dados || [];
+      dadosVendedores.filter(d => d.vendedor.papel === 'vendedor').forEach(d => {
+        const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
+        if (d.faturado < gap && d.faturado > 0) {
+          alertas.push({ tipo: 'vendedor', titulo: d.vendedor.nome + ' está abaixo do ritmo', desc: `${fmtBRL(gap - d.faturado)} atrás. Precisa de ${fmtBRL(d.metaDia)}/dia.`, peso: gap - d.faturado, vendedorId: d.vendedor.id });
+        }
+      });
+      let clientesRisco = state.clientes.filter(c => filialNoEscopo(c.filialId, ui.escopoAtual) && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 5000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 2);
+      clientesRisco.forEach(c => { alertas.push({ tipo: 'cliente', titulo: c.nome, desc: `${c.diasSemComprar} dias sem comprar. Valor: ${fmtBRL(c.valorMedioMensal)}/mês.`, peso: c.valorMedioMensal * 1.5, clienteObj: c }); });
+      alertas.sort((x, y) => y.peso - x.peso); alertas = alertas.slice(0, 5);
     }
 
-    return `
-    <div class="acao-item" style="align-items:center;">
-      <div class="acao-icon" style="background: ${al.tipo === 'vendedor' ? 'var(--af-amarelo)' : 'var(--af-vermelho)'}"></div>
-      <div class="acao-content">
-        <div class="acao-title">${escapeHtml(al.titulo)}</div>
-        <div class="acao-desc">${escapeHtml(al.desc)}</div>
+    if (alertas.length === 0) { el.innerHTML = '<div style="padding:32px; text-align:center; color:#888;">Tudo tranquilo no radar.</div>'; return; }
+
+    el.innerHTML = alertas.map(al => {
+      let botoes = '';
+      if (al.tipo === 'vendedor' && al.vendedorId) {
+        botoes = `<button class="btn btn-sm" onclick="event.stopPropagation(); window._abrirFichaVendedor('${al.vendedorId}')">Ver Ficha</button>`;
+      } else if (al.tipo === 'cliente' && al.clienteObj) {
+        const tel = obterTelefoneCliente(al.clienteObj.nome);
+        
+        let nomeVendedorZap = '';
+        if (session.vendedor && session.vendedor.papel !== 'diretor') {
+           nomeVendedorZap = session.vendedor.nome;
+        } else if (ui.modoVendedor) {
+           const vModo = state.vendedores.find(x => x.id === ui.modoVendedor);
+           if (vModo) nomeVendedorZap = vModo.nome;
+        } else {
+           const vendedorResp = state.vendedores.find(x => x.id === al.clienteObj.vendedor);
+           if (vendedorResp) nomeVendedorZap = vendedorResp.nome;
+        }
+        
+        if (tel) {
+          botoes += `<button class="btn btn-sm" style="background:#25D366;color:#fff;border-color:#25D366;" onclick="event.stopPropagation(); window._abrirWhatsApp('${tel}', '${escapeHtml(al.clienteObj.nome)}', '${escapeHtml(nomeVendedorZap)}')">💬 Zap</button>`;
+        }
+        botoes += `<button class="btn btn-sm btn-primary" onclick="event.stopPropagation(); window._abrirModalLigacao(null, { empresa: '${escapeHtml(al.clienteObj.nome)}', cidade: '${escapeHtml(al.clienteObj.cidade)}', estado: '${escapeHtml(al.clienteObj.uf)}', vendedor: '${al.clienteObj.vendedor}' })">📞 Ligar</button>`;
+      }
+
+      return `
+      <div class="acao-item" style="align-items:center;">
+        <div class="acao-icon" style="background: ${al.tipo === 'vendedor' ? 'var(--af-amarelo)' : 'var(--af-vermelho)'}"></div>
+        <div class="acao-content">
+          <div class="acao-title">${escapeHtml(al.titulo)}</div>
+          <div class="acao-desc">${escapeHtml(al.desc)}</div>
+        </div>
+        <div style="display:flex; gap:8px;">${botoes}</div>
       </div>
-      <div style="display:flex; gap:8px;">${botoes}</div>
-    </div>
-  `}).join('');
+    `}).join('');
+  }, 300); // 300ms para simular carregamento
 }
 
 function obterTelefoneCliente(nomeCliente) {
@@ -639,89 +650,109 @@ export function gerarRelatorioMatinal() {
   const meta = isModoVendedor ? f.meta : f.metaTotal;
   const falta = isModoVendedor ? Math.max(0, meta - faturado) : f.falta;
   const projecao = f.projecao;
-  const porDia = isModoVendedor ? f.metaDia : f.porDia;
   const pctMeta = meta > 0 ? (faturado / meta) * 100 : 0;
-  const diasFaltam = f.diasFaltam;
+
+  let txt = `*Alta Fix — Relatório Matinal*\n`;
+  txt += `_Data: ${new Date().toLocaleDateString('pt-BR')}_\n`;
+  txt += `_Mês: ${meses[m]}/${a}_\n\n`;
   
-  const titulo = vendedorFoco ? `☀️ *Alta Fix* — ${vendedorFoco.nome}` : `☀️ *Alta Fix* — ${escopoNome(ui.escopoAtual)}`;
+  txt += `📊 *Visão Geral (${isModoVendedor ? vendedorFoco.nome : escopoNome(ui.escopoAtual)})*\n`;
+  txt += `Faturado: ${fmtBRL(faturado)}\n`;
+  txt += `Meta: ${fmtBRL(meta)} (${pctMeta.toFixed(0)}%)\n`;
+  txt += `Projeção: ${fmtBRL(projecao)}\n`;
+  if (falta > 0) txt += `Falta: ${fmtBRL(falta)}\n\n`;
+  else txt += `Meta atingida! 🎉\n\n`;
+
+  txt += `🎯 *Prioridades do Dia*\n`;
   
-  const linhas = [];
-  linhas.push(titulo);
-  linhas.push(`_${new Date().toLocaleDateString('pt-BR')} · ${meses[m]}/${a}_`);
-  linhas.push('');
-
-  linhas.push('📊 *SITUAÇÃO*');
-  if (meta > 0) {
-    linhas.push(`Faturado: *${fmtBRL(faturado)}* de *${fmtBRL(meta)}* (${fmtPct(pctMeta, 1)})`);
-  } else {
-    linhas.push(`Faturado: *${fmtBRL(faturado)}*`);
-  }
-  if (falta > 0 && diasFaltam > 0) {
-    linhas.push(`Faltam *${fmtBRL(falta)}* em *${diasFaltam} dias úteis*`);
-    linhas.push(`🎯 Ritmo necessário: *${fmtBRL(porDia)}/dia*`);
-  } else if (falta <= 0 && meta > 0) {
-    linhas.push('🎉 *META BATIDA!*');
-  }
-  if (projecao > 0) {
-    linhas.push(`🔮 Projeção de fechamento: ${fmtBRL(projecao)}`);
-  }
-
-  linhas.push('');
-
-  if (!isModoVendedor) {
-    const dadosVendedores = f.dados || [];
-    const abaixoRitmo = dadosVendedores
-      .filter(d => d.vendedor.papel === 'vendedor')
-      .filter(d => {
-        const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
-        return d.faturado < gap && d.faturado > 0;
-      })
-      .sort((x, y) => (y.meta - y.faturado) - (x.meta - x.faturado))
-      .slice(0, 3);
-
-    if (abaixoRitmo.length > 0) {
-      linhas.push('⚠️ *ATENÇÃO DO TIME*');
-      abaixoRitmo.forEach(d => {
-        const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
-        const diferenca = gap - d.faturado;
-        linhas.push(`• *${d.vendedor.nome}*: ${fmtBRL(diferenca)} atrás do ritmo.`);
-      });
-      linhas.push('');
+  let count = 0;
+  if (isModoVendedor) {
+    const d = calcVendedor(vendedorFoco, a, m);
+    const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
+    if (d.faturado < gap) {
+      txt += `• Atrasar o ritmo: precisa de ${fmtBRL(d.metaDia)}/dia.\n`;
+      count++;
     }
-  }
-
-  let clientesFiltro = state.clientes.filter(c => (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 1000);
-  if (vendedorFoco) clientesFiltro = clientesFiltro.filter(c => c.vendedor === vendedorFoco.id);
-  else clientesFiltro = clientesFiltro.filter(c => filialNoEscopo(c.filialId, ui.escopoAtual));
-
-  const topRisco = clientesFiltro
-    .sort((a, b) => b.valorMedioMensal - a.valorMedioMensal)
-    .slice(0, 5);
-
-  if (topRisco.length > 0) {
-    linhas.push('🚨 *PRIORIDADES DE HOJE*');
-    topRisco.forEach(c => {
-      const v = state.vendedores.find(x => x.id === c.vendedor);
-      linhas.push(`• *${c.nome}* (${c.cidade || '—'})`);
-      linhas.push(`  ${c.diasSemComprar}d parado · ${fmtBRL(c.valorMedioMensal)}/mês · Resp: ${v ? v.nome : 'Sem vendedor'}`);
-    });
+    let clientesRisco = state.clientes.filter(c => c.vendedor === vendedorFoco.id && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 1000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 3);
+    clientesRisco.forEach(c => { txt += `• Ligar para ${c.nome} (${c.diasSemComprar} dias sem comprar, potencial de ${fmtBRL(c.valorMedioMensal)}).\n`; count++; });
   } else {
-    linhas.push('✅ Nenhum cliente crítico no radar.');
+    const dadosVendedores = f.dados || [];
+    dadosVendedores.filter(d => d.vendedor.papel === 'vendedor').forEach(d => {
+      const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
+      if (d.faturado < gap && count < 3) {
+        txt += `• Cobrar ${d.vendedor.nome}: ${fmtBRL(gap - d.faturado)} atrás do ritmo.\n`;
+        count++;
+      }
+    });
+    let clientesRisco = state.clientes.filter(c => filialNoEscopo(c.filialId, ui.escopoAtual) && (c.diasSemComprar || 0) > 30 && c.valorMedioMensal > 5000).sort((a, b) => b.valorMedioMensal - a.valorMedioMensal).slice(0, 2);
+    clientesRisco.forEach(c => { txt += `• Alerta: ${c.nome} (${c.diasSemComprar} dias, ${fmtBRL(c.valorMedioMensal)}/mês).\n`; count++; });
   }
 
-  linhas.push('');
-  linhas.push('_Gerado automaticamente pelo Alta Fix_');
+  if (count === 0) txt += `• Nenhuma pendência crítica no momento.\n`;
 
-  copiarTexto(linhas.join('\n'));
+  txt += `\n_Gerado pelo Alta Fix_`;
+
+  copiarTexto(txt);
 }
 
-export function imprimirHTML(titulo, subtitulo, corpoHTML) {
-  const html = '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>' + escapeHtml(titulo) + '</title><style>body{font-family:system-ui,sans-serif;color:#0f172a;font-size:11px;padding:16px;line-height:1.4}h1{font-size:16px;color:#dc2626;margin-bottom:2px}.sub{font-size:10px;color:#64748b;margin-bottom:14px;border-bottom:1px solid #e2e8f0;padding-bottom:8px}table{width:100%;border-collapse:collapse;font-size:10px;margin-top:10px}th{background:#e2e8f0;text-align:left;padding:5px 6px;font-weight:700;border-bottom:1px solid #94a3b8}td{padding:4px 6px;border-bottom:1px solid #e2e8f0}tr:nth-child(even) td{background:#f8fafc}.num{text-align:right}.rodape{margin-top:16px;font-size:9px;color:#94a3b8;text-align:center;border-top:1px solid #e2e8f0;padding-top:6px}@media print{body{padding:8px}tr{page-break-inside:avoid}}</style></head><body>';
-  const sub = escapeHtml(subtitulo) + ' · ' + new Date().toLocaleString('pt-BR') + ' · ' + escapeHtml(escopoNome(ui.escopoAtual));
-  const blob = new Blob([html + '<h1>Alta Fix — ' + escapeHtml(titulo) + '</h1><div class="sub">' + sub + '</div>' + corpoHTML + '<div class="rodape">Gerado pelo Alta Fix</div></body></html>'], { type: 'text/html' });
-  const url = URL.createObjectURL(blob);
-  const w = window.open(url, '_blank');
-  if (!w) { URL.revokeObjectURL(url); alert('⚠ Bloqueador de pop-up ativo.'); return; }
-  w.focus();
-  setTimeout(() => { try { w.print(); } catch (e) {} setTimeout(() => URL.revokeObjectURL(url), 30000); }, 400);
+// ============================================================
+// IMPRESSÃO (CORRIGIDA)
+// ============================================================
+export function imprimirHTML(titulo, subtitulo, conteudoHTML) {
+  const janela = window.open('', '_blank');
+  if (!janela) {
+    uiAlert('Por favor, permita pop-ups no navegador para imprimir.');
+    return;
+  }
+  janela.document.write(`
+    <html>
+    <head>
+      <title>${titulo}</title>
+      <style>
+        body { font-family: 'Inter', sans-serif; padding: 20px; color: #333; }
+        h1 { font-size: 24px; margin-bottom: 4px; }
+        h2 { font-size: 14px; color: #666; font-weight: normal; margin-bottom: 20px; border-bottom: 1px solid #ccc; padding-bottom: 10px; }
+        h3 { font-size: 16px; margin-top: 20px; margin-bottom: 10px; border-bottom: 1px solid #eee; padding-bottom: 4px;}
+        table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 12px; }
+        th { background: #f8fafc; padding: 8px; text-align: left; border-bottom: 2px solid #cbd5e1; }
+        td { padding: 8px; border-bottom: 1px solid #e2e8f0; }
+        .num { text-align: right; }
+        .footer { margin-top: 40px; text-align: center; font-size: 10px; color: #888; }
+        
+        /* Estilo do botão de fechar */
+        .btn-fechar { 
+          position: fixed; top: 20px; right: 20px; 
+          padding: 8px 16px; background: #0B0B0B; color: #fff; 
+          border: none; border-radius: 4px; cursor: pointer; 
+          font-family: sans-serif; font-size: 14px;
+          box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+        }
+        .btn-fechar:hover { background: #333; }
+        
+        @media print {
+          body { padding: 0; }
+          @page { margin: 2cm; }
+          .btn-fechar { display: none; /* Esconde o botão na impressão */ }
+        }
+      </style>
+    </head>
+    <body>
+      <!-- Botão de fechar visível apenas na tela -->
+      <button class="btn-fechar" onclick="window.close()">✕ Fechar Aba</button>
+      
+      <h1>${titulo}</h1>
+      <h2>${subtitulo}</h2>
+      ${conteudoHTML}
+      <div class="footer">Gerado pelo Alta Fix em ${new Date().toLocaleString('pt-BR')}</div>
+      
+      <script>
+        window.onload = function() { 
+          window.print(); 
+          // O window.close() foi removido daqui
+        }
+      </script>
+    </body>
+    </html>
+  `);
+  janela.document.close();
 }

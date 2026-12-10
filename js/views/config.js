@@ -3,7 +3,7 @@
 // ============================================================
 
 import { state, ui, session, basesPreview, salvar } from '../state.js';
-import { toast, escapeHtml, parseValorBR } from '../utils.js';
+import { toast, escapeHtml, parseValorBR, uiConfirm, uiPrompt, uiAlert } from '../utils.js';
 import { derivarHistorico } from '../calc.js';
 import { importar324, importar740, importar361, importarCadastroClientes, renderBasesStatus } from '../importer.js';
 import { sbSincronizarBasesPendentes, sbCarregarTudo, aplicarDadosDoBanco, sbTransferirCarteira } from '../supabase.js';
@@ -43,17 +43,18 @@ export function setupConfig() {
         return (i + 1) + ' - ' + v.nome + status;
       }).join('\n');
       
-      const origemStr = prompt('QUEM VAI PASSAR A CARTEIRA?\n\n' + lista + '\n\nDigite o número do vendedor de ORIGEM:');
+      const origemStr = await uiPrompt(`QUEM VAI PASSAR A CARTEIRA?\n\n${lista}\n\nDigite o número do vendedor de ORIGEM:`, '', 'Transferir Carteira');
       if (!origemStr) return;
       const origem = todos[parseInt(origemStr, 10) - 1];
-      if (!origem) { toast('Origem inválida.'); return; }
+      if (!origem) { uiAlert('Origem inválida.', 'Erro'); return; }
 
-      const destinoStr = prompt('PARA QUEM VAI A CARTEIRA?\n\n' + lista + '\n\nDigite o número do vendedor de DESTINO:');
+      const destinoStr = await uiPrompt(`PARA QUEM VAI A CARTEIRA?\n\n${lista}\n\nDigite o número do vendedor de DESTINO:`, '', 'Transferir Carteira');
       if (!destinoStr) return;
       const destino = todos[parseInt(destinoStr, 10) - 1];
-      if (!destino || destino.id === origem.id) { toast('Destino inválido ou igual à origem.'); return; }
+      if (!destino || destino.id === origem.id) { uiAlert('Destino inválido ou igual à origem.', 'Erro'); return; }
 
-      if (!confirm(`Confirmar transferência?\n\nTodos os clientes de ${origem.nome} passarão para ${destino.nome}.`)) return;
+      const conf = await uiConfirm(`Confirmar transferência?\n\nTodos os clientes de ${origem.nome} passarão para ${destino.nome}.`, 'Confirmar Transferência');
+      if (!conf) return;
 
       try {
         btnTransferir.disabled = true;
@@ -71,7 +72,7 @@ export function setupConfig() {
         renderConfig();
         
       } catch (e) {
-        toast('❌ ' + e.message, 4000);
+        uiAlert(e.message, '❌ Erro');
       } finally {
         btnTransferir.disabled = false;
         btnTransferir.textContent = '🔄 Transferir Carteira';
@@ -92,40 +93,20 @@ function setupDrop(dropId, inputId, handler, multiplos, statusId) {
   const statusEl = document.getElementById(statusId);
   if (!d || !i) return;
 
-  i.style.display = 'block';
-  i.style.position = 'absolute';
-  i.style.inset = '0';
-  i.style.opacity = '0';
-  i.style.cursor = 'pointer';
-  i.style.width = '100%';
-  i.style.height = '100%';
-  i.style.zIndex = '10';
-  
-  d.style.position = 'relative';
-  d.appendChild(i);
+  i.style.display = 'block'; i.style.position = 'absolute'; i.style.inset = '0'; i.style.opacity = '0'; i.style.cursor = 'pointer'; i.style.width = '100%'; i.style.height = '100%'; i.style.zIndex = '10';
+  d.style.position = 'relative'; d.appendChild(i);
 
   i.onchange = async e => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    
-    if (statusEl) {
-      statusEl.style.color = 'var(--af-t2)';
-      statusEl.textContent = `⏳ Lendo ${files.length} arquivo(s)...`;
-    }
-    
+    if (statusEl) { statusEl.style.color = 'var(--af-t2)'; statusEl.textContent = `⏳ Lendo ${files.length} arquivo(s)...`; }
     try {
       await handler(multiplos ? files : files[0]);
-      if (statusEl) {
-        statusEl.style.color = 'var(--af-verde)';
-        statusEl.textContent = `✓ ${files.length} arquivo(s) processado(s). Clique em "Salvar e Sincronizar".`;
-      }
+      if (statusEl) { statusEl.style.color = 'var(--af-verde)'; statusEl.textContent = `✓ ${files.length} arquivo(s) processado(s). Clique em "Salvar e Sincronizar".`; }
       toast('✓ Arquivo lido! Clique em "Salvar e Sincronizar".', 4000);
       renderBasesStatus();
     } catch (err) {
-      if (statusEl) {
-        statusEl.style.color = 'var(--af-vermelho)';
-        statusEl.textContent = `❌ Erro: ${err.message}`;
-      }
+      if (statusEl) { statusEl.style.color = 'var(--af-vermelho)'; statusEl.textContent = `❌ Erro: ${err.message}`; }
       toast('❌ Erro: ' + err.message, 4000);
     }
     e.target.value = '';
@@ -134,29 +115,17 @@ function setupDrop(dropId, inputId, handler, multiplos, statusId) {
   d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
   d.ondragleave = () => d.classList.remove('over');
   d.ondrop = async e => {
-    e.preventDefault();
-    d.classList.remove('over');
+    e.preventDefault(); d.classList.remove('over');
     const files = Array.from(e.dataTransfer.files || []).filter(f => f.name.match(/\.(xlsx|xls)$/i));
     if (files.length === 0) return;
-
-    if (statusEl) {
-      statusEl.style.color = 'var(--af-t2)';
-      statusEl.textContent = `⏳ Lendo ${files.length} arquivo(s)...`;
-    }
-
+    if (statusEl) { statusEl.style.color = 'var(--af-t2)'; statusEl.textContent = `⏳ Lendo ${files.length} arquivo(s)...`; }
     try {
       await handler(multiplos ? files : files[0]);
-      if (statusEl) {
-        statusEl.style.color = 'var(--af-verde)';
-        statusEl.textContent = `✓ ${files.length} arquivo(s) processado(s). Clique em "Salvar e Sincronizar".`;
-      }
+      if (statusEl) { statusEl.style.color = 'var(--af-verde)'; statusEl.textContent = `✓ ${files.length} arquivo(s) processado(s). Clique em "Salvar e Sincronizar".`; }
       toast('✓ Arquivo lido! Clique em "Salvar e Sincronizar".', 4000);
       renderBasesStatus();
     } catch (err) {
-      if (statusEl) {
-        statusEl.style.color = 'var(--af-vermelho)';
-        statusEl.textContent = `❌ Erro: ${err.message}`;
-      }
+      if (statusEl) { statusEl.style.color = 'var(--af-vermelho)'; statusEl.textContent = `❌ Erro: ${err.message}`; }
       toast('❌ Erro: ' + err.message, 4000);
     }
   };
@@ -168,193 +137,56 @@ export function renderConfig() {
 }
 
 function renderTabelaMetas() {
-  const tbody = document.getElementById('tbody-metas');
-  const selMes = document.getElementById('meta-mes-select');
-  if (!tbody || !selMes) return;
-
-  if (selMes.options.length === 0) {
-    const hoje = new Date();
-    let opts = '';
-    for (let i = -3; i <= 6; i++) {
-      const d = new Date(hoje.getFullYear(), hoje.getMonth() + i, 1);
-      const val = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-      const label = d.toLocaleString('pt-BR', { month: 'long', year: 'numeric' });
-      opts += `<option value="${val}">${label.toUpperCase()}</option>`;
-    }
-    selMes.innerHTML = opts;
-    ui.mesVendedoresSelecionado = ui.mesVendedoresSelecionado || (hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0'));
-    selMes.value = ui.mesVendedoresSelecionado;
-  }
-
+  const tbody = document.getElementById('tbody-metas'); const selMes = document.getElementById('meta-mes-select'); if (!tbody || !selMes) return;
+  if (selMes.options.length === 0) { const hoje = new Date(); let opts = ''; for (let i = -3; i <= 6; i++) { const d = new Date(hoje.getFullYear(), hoje.getMonth() + i, 1); const val = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'); const label = d.toLocaleString('pt-BR', { month: 'long', year: 'numeric' }); opts += `<option value="${val}">${label.toUpperCase()}</option>`; } selMes.innerHTML = opts; ui.mesVendedoresSelecionado = ui.mesVendedoresSelecionado || (hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0')); selMes.value = ui.mesVendedoresSelecionado; }
   const mesRef = ui.mesVendedoresSelecionado;
-
   tbody.innerHTML = state.vendedores.map((v, i) => {
-    const filialOpts = state.filiais.map(f => 
-      `<option value="${f.id}" ${f.id === v.filialId ? 'selected' : ''}>${f.nome}</option>`
-    ).join('');
-
+    const filialOpts = state.filiais.map(f => `<option value="${f.id}" ${f.id === v.filialId ? 'selected' : ''}>${f.nome}</option>`).join('');
     const metaDoMes = state.metas.find(m => m.vendedorId === v.id && m.mes === mesRef);
-    const metaVal = metaDoMes ? metaDoMes.metaFaturamento : (v.meta || 0);
-    const metaTkt = metaDoMes ? metaDoMes.metaTicket : (v.metaTicket || 0);
-
-    const isAdm = v.papel === 'administrativo';
-    const isDiretor = v.papel === 'diretor';
-    const isSelf = session.vendedor && session.vendedor.id === v.id; 
-
-    return `
-      <tr data-id="${v.id}">
-        <td><input type="text" data-field="nome" value="${escapeHtml(v.nome)}"></td>
-        <td><input type="email" data-field="email" value="${escapeHtml(v.email || '')}" placeholder="email@..."></td>
-        <td><select data-field="filialId">${filialOpts}</select></td>
-        <td class="num"><input type="text" data-field="meta" value="${metaVal}" style="text-align:right;"></td>
-        <td class="num"><input type="text" data-field="metaTicket" value="${metaTkt}" style="text-align:right;"></td>
-        <td style="text-align:center;">
-          ${isDiretor || isSelf ? '<span class="badge neutral" style="background:#E0E7FF;color:#3730A3;">DIRETOR</span>' : `<input type="checkbox" data-field="adm" ${isAdm ? 'checked' : ''}>`}
-        </td>
-        <td style="text-align:center;"><input type="checkbox" data-field="ativo" ${v.ativo ? 'checked' : ''}></td>
-        <td style="text-align:center;">
-          <button class="btn btn-sm" data-remover="${v.id}" style="color:var(--af-vermelho);">✕</button>
-        </td>
-      </tr>
-    `;
+    const metaVal = metaDoMes ? metaDoMes.metaFaturamento : (v.meta || 0); const metaTkt = metaDoMes ? metaDoMes.metaTicket : (v.metaTicket || 0);
+    const isAdm = v.papel === 'administrativo'; const isDiretor = v.papel === 'diretor'; const isSelf = session.vendedor && session.vendedor.id === v.id;
+    return `<tr data-id="${v.id}"><td><input type="text" data-field="nome" value="${escapeHtml(v.nome)}"></td><td><input type="email" data-field="email" value="${escapeHtml(v.email || '')}" placeholder="email@..."></td><td><select data-field="filialId">${filialOpts}</select></td><td class="num"><input type="text" data-field="meta" value="${metaVal}" style="text-align:right;"></td><td class="num"><input type="text" data-field="metaTicket" value="${metaTkt}" style="text-align:right;"></td><td style="text-align:center;">${isDiretor || isSelf ? '<span class="badge neutral" style="background:#E0E7FF;color:#3730A3;">DIRETOR</span>' : `<input type="checkbox" data-field="adm" ${isAdm ? 'checked' : ''}>`}</td><td style="text-align:center;"><input type="checkbox" data-field="ativo" ${v.ativo ? 'checked' : ''}></td><td style="text-align:center;"><button class="btn btn-sm" data-remover="${v.id}" style="color:var(--af-vermelho);">✕</button></td></tr>`;
   }).join('');
-
-  tbody.querySelectorAll('[data-remover]').forEach(b => {
-    b.onclick = () => {
-      const vId = b.dataset.remover;
-      if (confirm('Remover vendedor?')) {
-        const idx = state.vendedores.findIndex(x => x.id === vId);
-        if (idx >= 0) {
-          state.vendedores.splice(idx, 1);
-          renderTabelaMetas();
-        }
-      }
-    };
-  });
+  tbody.querySelectorAll('[data-remover]').forEach(b => { b.onclick = async () => { const vId = b.dataset.remover; const conf = await uiConfirm('Remover vendedor?', 'Atenção'); if (conf) { const idx = state.vendedores.findIndex(x => x.id === vId); if (idx >= 0) { state.vendedores.splice(idx, 1); renderTabelaMetas(); } } }; });
 }
 
 export async function salvarBases() {
   const temPendencia = basesPreview.clientes || basesPreview.produtos || basesPreview.vendasItens || basesPreview.lancamentosMulti || basesPreview.cidades || basesPreview.cadastroClientes;
-  if (!temPendencia) {
-    toast('Nenhuma base nova para salvar.');
-    return;
-  }
-
-  const btn = document.getElementById('btn-salvar-bases');
-  if(btn) { btn.disabled = true; btn.textContent = 'Sincronizando (1/2)...'; }
-
+  if (!temPendencia) { toast('Nenhuma base nova para salvar.'); return; }
+  const btn = document.getElementById('btn-salvar-bases'); if(btn) { btn.disabled = true; btn.textContent = 'Sincronizando (1/2)...'; }
   try {
     await sbSincronizarBasesPendentes();
-    
     if(btn) btn.textContent = 'Baixando dados (2/2)...';
-    await new Promise(resolve => setTimeout(resolve, 100)); // Deixa a tela atualizar o texto
-    
-    const dados = await sbCarregarTudo();
-    aplicarDadosDoBanco(dados);
-    derivarHistorico();
-    
-    toast('✓ Bases sincronizadas com sucesso!');
-    renderConfig();
-    
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const dados = await sbCarregarTudo(); aplicarDadosDoBanco(dados); derivarHistorico();
+    toast('✓ Bases sincronizadas com sucesso!'); renderConfig();
     if (window._popularEscopoSelect) window._popularEscopoSelect();
-    
-    if (window._renderTudo) {
-      window._renderTudo();
-    }
-    
-  } catch (e) {
-    toast('❌ Erro: ' + e.message);
-    console.error(e);
-  } finally {
-    if(btn) { btn.disabled = false; btn.textContent = '✓ Salvar e Sincronizar'; }
-  }
+    if (window._renderTudo) window._renderTudo();
+  } catch (e) { uiAlert(e.message, '❌ Erro ao Salvar'); console.error(e); } finally { if(btn) { btn.disabled = false; btn.textContent = '✓ Salvar e Sincronizar'; } }
 }
 
 async function salvarMetasServidor() {
-  if (!session.vendedor || session.vendedor.papel !== 'diretor') {
-    toast('Apenas diretores podem salvar metas no servidor.');
-    return;
-  }
-
-  const btn = document.getElementById('btn-sinc-metas');
-  if(btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
-
-  const rows = document.querySelectorAll('#tbody-metas tr');
-  const mesRef = ui.mesVendedoresSelecionado;
-  const metasDoMes = [];
-  const vendedoresAtualizados = [];
-
+  if (!session.vendedor || session.vendedor.papel !== 'diretor') { uiAlert('Apenas diretores podem salvar metas no servidor.', 'Aviso'); return; }
+  const btn = document.getElementById('btn-sinc-metas'); if(btn) { btn.disabled = true; btn.textContent = 'Salvando...'; }
+  const rows = document.querySelectorAll('#tbody-metas tr'); const mesRef = ui.mesVendedoresSelecionado; const metasDoMes = []; const vendedoresAtualizados = [];
   rows.forEach(tr => {
-    const vId = tr.dataset.id;
-    const orig = state.vendedores.find(x => x.id === vId);
-    if (!orig) return;
-
-    const nome = tr.querySelector('[data-field="nome"]').value.trim();
-    const email = tr.querySelector('[data-field="email"]').value.trim();
-    const filialId = tr.querySelector('[data-field="filialId"]').value;
-    
-    const metaInput = tr.querySelector('[data-field="meta"]').value;
-    const metaVal = metaInput ? (parseValorBR(metaInput) || 0) : 0;
-    
-    const metaTktInput = tr.querySelector('[data-field="metaTicket"]').value;
-    const metaTkt = metaTktInput ? (parseValorBR(metaTktInput) || 0) : 0;
-    
-    let papel = 'vendedor';
-    const isSelf = session.vendedor && session.vendedor.id === orig.id;
-    
-    if (orig.papel === 'diretor' || isSelf) {
-      papel = 'diretor'; 
-    } else {
-      const isAdm = tr.querySelector('[data-field="adm"]')?.checked || false;
-      papel = isAdm ? 'administrativo' : 'vendedor';
-    }
-
+    const vId = tr.dataset.id; const orig = state.vendedores.find(x => x.id === vId); if (!orig) return;
+    const nome = tr.querySelector('[data-field="nome"]').value.trim(); const email = tr.querySelector('[data-field="email"]').value.trim(); const filialId = tr.querySelector('[data-field="filialId"]').value;
+    const metaInput = tr.querySelector('[data-field="meta"]').value; const metaVal = metaInput ? (parseValorBR(metaInput) || 0) : 0;
+    const metaTktInput = tr.querySelector('[data-field="metaTicket"]').value; const metaTkt = metaTktInput ? (parseValorBR(metaTktInput) || 0) : 0;
+    let papel = 'vendedor'; const isSelf = session.vendedor && session.vendedor.id === orig.id;
+    if (orig.papel === 'diretor' || isSelf) { papel = 'diretor'; } else { const isAdm = tr.querySelector('[data-field="adm"]')?.checked || false; papel = isAdm ? 'administrativo' : 'vendedor'; }
     const ativo = tr.querySelector('[data-field="ativo"]').checked;
-
-    vendedoresAtualizados.push({
-      id: orig.id, nome, email: email || null, filial_id: filialId, papel, ativo
-    });
-
-    if (metaVal > 0 || metaTkt > 0) {
-      metasDoMes.push({
-        vendedor_id: orig.id, mes: mesRef,
-        meta_faturamento: metaVal, meta_ticket: metaTkt
-      });
-    }
+    vendedoresAtualizados.push({ id: orig.id, nome, email: email || null, filial_id: filialId, papel, ativo });
+    if (metaVal > 0 || metaTkt > 0) { metasDoMes.push({ vendedor_id: orig.id, mes: mesRef, meta_faturamento: metaVal, meta_ticket: metaTkt }); }
   });
-
   try {
-    for (const v of vendedoresAtualizados) {
-      const r = await session.sb.from('vendedores').update({
-        nome: v.nome, email: v.email, filial_id: v.filial_id, papel: v.papel, ativo: v.ativo
-      }).eq('id', v.id);
-      if (r.error) console.warn('Erro ao atualizar vendedor:', r.error);
-    }
-
-    if (metasDoMes.length > 0) {
-      const r = await session.sb.from('metas').upsert(metasDoMes, { 
-        onConflict: 'vendedor_id, mes' 
-      });
-      
-      if (r.error) {
-        throw new Error('Erro no banco de metas: ' + r.error.message);
-      }
-    }
-
+    for (const v of vendedoresAtualizados) { const r = await session.sb.from('vendedores').update({ nome: v.nome, email: v.email, filial_id: v.filial_id, papel: v.papel, ativo: v.ativo }).eq('id', v.id); if (r.error) console.warn('Erro ao atualizar vendedor:', r.error); }
+    if (metasDoMes.length > 0) { const r = await session.sb.from('metas').upsert(metasDoMes, { onConflict: 'vendedor_id, mes' }); if (r.error) throw new Error('Erro no banco de metas: ' + r.error.message); }
     toast('✓ Metas e vendedores salvos no servidor!');
-    
-    const dados = await sbCarregarTudo();
-    aplicarDadosDoBanco(dados);
-    renderConfig();
-
+    const dados = await sbCarregarTudo(); aplicarDadosDoBanco(dados); renderConfig();
     if (window._renderTudo) window._renderTudo();
-
-  } catch (e) {
-    toast('❌ ' + e.message, 5000);
-    console.error(e);
-  } finally {
-    if(btn) { btn.disabled = false; btn.textContent = '☁️ Salvar no Servidor'; }
-  }
+  } catch (e) { uiAlert(e.message, '❌ Erro'); console.error(e); } finally { if(btn) { btn.disabled = false; btn.textContent = '☁️ Salvar no Servidor'; } }
 }
 
 export function renderTudo() {
