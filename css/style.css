@@ -358,7 +358,6 @@ body {
   #agenda-modo-foco .card-painel { margin: 16px 0 !important; padding: 24px 16px !important; border-radius: 12px; border-top-width: 6px; }
   #agenda-modo-foco h2 { font-size: 24px; word-break: break-word; line-height: 1.2; }
   
-  /* Empilha os botões do Modo Foco no celular */
   #agenda-modo-foco div[style*="display:flex; gap:12px; justify-content:center;"] {
     flex-direction: column !important;
     gap: 8px !important;
@@ -379,8 +378,23 @@ body {
   .chart-wrap { height: 220px !important; }
 }
 
-.kpi-value, .numero-grande { white-space: nowrap !important; font-size: clamp(22px, 2.5vw, 36px) !important; letter-spacing: -0.04em !important; }
+/* ============================================================
+   AJUSTE RESPONSIVO INTELIGENTE PARA OS NÚMEROS GRANDES
+   ============================================================ */
+.kpi-value, .numero-grande { 
+  white-space: nowrap !important; 
+  font-size: clamp(20px, 4vw, 36px) !important; 
+  letter-spacing: -0.04em !important; 
+}
 
+@media (max-width: 768px) { 
+  .numero-grande { font-size: clamp(24px, 7vw, 34px) !important; } 
+  .kpi-value { font-size: clamp(20px, 6vw, 28px) !important; } 
+}
+
+/* ============================================================
+   BARRAS DE ROLAGEM CUSTOMIZADAS (VISÍVEIS)
+   ============================================================ */
 ::-webkit-scrollbar { width: 12px; height: 12px; }
 ::-webkit-scrollbar-track { background: #F1F5F9; }
 ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 6px; border: 2px solid #F1F5F9; }

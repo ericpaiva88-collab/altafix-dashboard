@@ -126,6 +126,7 @@ function setupTabs() {
     };
   }
 
+  // Fecha o menu ao clicar na cortina escura
   if (overlay) {
     overlay.onclick = () => {
       sidebar.classList.remove('open');
@@ -135,6 +136,7 @@ function setupTabs() {
   
   document.querySelectorAll('.sidebar-nav button').forEach(b => {
     b.onclick = () => {
+      // FECHA O MENU SEMPRE
       sidebar.classList.remove('open');
       if (overlay) overlay.classList.remove('show');
 
