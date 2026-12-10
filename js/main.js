@@ -72,7 +72,7 @@ window._popularModoVendedor = popularModoVendedor;
 window._abrirWhatsApp = abrirWhatsApp;
 window._abrirModalLigacao = abrirModalLigacao;
 window._renderTudo = renderTudo;
-window._renderPainel = renderPainel; // ADICIONADO PARA ATUALIZAR O PAINEL AO SALVAR LIGAÇÕES
+window._renderPainel = renderPainel; 
 
 function mostrarLogin() {
   const tela = document.getElementById('tela-login');
@@ -117,11 +117,27 @@ function ajustarUIUsuario() {
 function setupTabs() {
   const sidebar = document.getElementById('sidebar');
   const mobileBtn = document.getElementById('mobile-menu-btn');
-  if (mobileBtn) mobileBtn.onclick = () => sidebar.classList.toggle('open');
+  const overlay = document.getElementById('sidebar-overlay');
+
+  if (mobileBtn) {
+    mobileBtn.onclick = () => {
+      sidebar.classList.add('open');
+      if (overlay) overlay.classList.add('show');
+    };
+  }
+
+  if (overlay) {
+    overlay.onclick = () => {
+      sidebar.classList.remove('open');
+      overlay.classList.remove('show');
+    };
+  }
   
   document.querySelectorAll('.sidebar-nav button').forEach(b => {
     b.onclick = () => {
-      if (window.innerWidth <= 768 && sidebar) sidebar.classList.remove('open');
+      sidebar.classList.remove('open');
+      if (overlay) overlay.classList.remove('show');
+
       document.querySelectorAll('.sidebar-nav button').forEach(x => x.classList.remove('active'));
       document.querySelectorAll('.tab-content').forEach(x => x.classList.remove('active'));
       b.classList.add('active');
@@ -172,10 +188,8 @@ function setupBotoes() {
   const mv = document.getElementById('modo-vendedor'); 
   if (mv) mv.onchange = e => { ui.modoVendedor = e.target.value; renderPainel(); renderAgenda(); };
   
-  // --- LÓGICA DOS FILTROS DE MÊS E PERÍODO DO COCKPIT ---
   const painelMesSel = document.getElementById('painel-mes-select'); 
   if (painelMesSel) {
-    // 1. Popula os meses
     const meses = listarMesesComDados();
     painelMesSel.innerHTML = meses.map(m => {
       const [ano, mes] = m.split('-');
@@ -183,21 +197,18 @@ function setupBotoes() {
       return `<option value="${m}">${nomes[parseInt(mes)-1]} / ${ano}</option>`;
     }).join('');
     
-    // Define o valor inicial
     if (!ui.mesPainelSelecionado) {
       const hj = new Date();
       ui.mesPainelSelecionado = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0');
     }
     painelMesSel.value = ui.mesPainelSelecionado;
 
-    // Ação ao trocar o mês
     painelMesSel.onchange = e => { 
       ui.mesPainelSelecionado = e.target.value; 
       renderPainel(); 
     };
   }
 
-  // 2. Alternar entre botões "Por Mês" e "Por Período"
   const btnMes = document.getElementById('btn-filtro-mes');
   const btnPeriodo = document.getElementById('btn-filtro-periodo');
   if (btnMes && btnPeriodo) {
@@ -205,12 +216,10 @@ function setupBotoes() {
     btnPeriodo.onclick = () => { ui.cockpitModo = 'periodo'; renderPainel(); };
   }
 
-  // 3. Mudança nas datas customizadas
   const dtIni = document.getElementById('painel-data-ini');
   const dtFim = document.getElementById('painel-data-fim');
   if (dtIni) dtIni.onchange = e => { ui.cockpitDataIni = e.target.value; renderPainel(); };
   if (dtFim) dtFim.onchange = e => { ui.cockpitDataFim = e.target.value; renderPainel(); };
-  // -----------------------------------------------------
 
   const btnNovaLigTopo = document.getElementById('btn-nova-ligacao-topo'); 
   if (btnNovaLigTopo) btnNovaLigTopo.onclick = () => { if (window._abrirModalLigacao) window._abrirModalLigacao(); };
