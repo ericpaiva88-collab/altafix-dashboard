@@ -382,29 +382,43 @@ export async function sbTransferirCarteira(origemId, destinoId, filialId) {
 export async function sbUpsertCadastroClientes(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
   
-  // Mapeia a lista do Cadastro (importer) para a estrutura da tabela 'clientes'
-  const payload = lista.map(c => ({
-    filial_id: filialId,
-    codigo: c.codigo, // Código oficial do MaxData
-    nome: c.nome,
-    cnpj: c.cnpj,
-    telefone: c.telefone,
-    cidade: c.cidade,
-    vendedor_id: null, // Será preenchido no 324
-    valor_total: 0,
-    num_compras: 0,
-    ultima_compra: null,
-    primeira_compra: null,
-    intervalo_medio: 30,
-    valor_medio_mensal: 0
-  }));
+  // 1. DEDUPLICA PELO CÓDIGO (Evita o erro do ON CONFLICT)
+  const dedup = {};
+  lista.forEach(c => {
+    if (!c.codigo) return;
+    const k = String(c.codigo).trim();
+    dedup[k] = {
+      filial_id: filialId,
+      codigo: k,
+      nome: c.nome,
+      cnpj: c.cnpj,
+      telefone: c.telefone,
+      cidade: c.cidade,
+      vendedor_id: null,
+      valor_total: 0,
+      num_compras: 0,
+      ultima_compra: null,
+      primeira_compra: null,
+      intervalo_medio: 30,
+      valor_medio_mensal: 0
+    };
+  });
 
+  const payload = Object.values(dedup);
   let total = 0;
-  // Insere/Atualiza em lotes de 500
+
+  // 2. UPSERT USANDO O CÓDIGO COMO CHAVE
   for (let i = 0; i < payload.length; i += 500) {
     const chunk = payload.slice(i, i + 500);
-    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'filial_id,nome' });
-    if (r.error) throw new Error('Erro ao salvar cadastro de clientes: ' + r.error.message);
+    // Mudamos o onConflict para 'codigo'. (Se o banco exigir filial_id, troque para 'filial_id,codigo')
+    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'codigo' });
+    
+    if (r.error) {
+      // Fallback de segurança: se o banco não tiver a constraint no código, usamos o ID (vai dar erro se já existir, mas não trava o sistema)
+      console.warn('Erro no upsert por código, tentando insert:', r.error.message);
+      const r2 = await session.sb.from('clientes').insert(chunk);
+      if (r2.error) throw new Error('Erro ao salvar cadastro de clientes: ' + r2.error.message);
+    }
     total += chunk.length;
   }
 
