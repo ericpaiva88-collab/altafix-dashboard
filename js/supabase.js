@@ -590,12 +590,17 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   payloadFinal.forEach(p => {
      const norm = normalizarNomeCliente(p.nome);
      const target = mapExistentes[norm];
-     if (target) {
+          if (target) {
         p.id = target.id;
         p.cnpj = p.cnpj || target.cnpj;
         p.telefone = p.telefone || target.telefone;
         p.cidade = p.cidade || target.cidade;
-        p.codigo = target.codigo || p.codigo; // Agora ele protege o código que já existe no banco
+        
+        // TRAVA DE SEGURANÇA: O código do banco é a verdade absoluta. Não deixa a planilha sobrescrever.
+        if (target.codigo) {
+            p.codigo = target.codigo; 
+        }
+        
         paraAtualizar.push(p);
      } else {
         paraInserir.push(p);

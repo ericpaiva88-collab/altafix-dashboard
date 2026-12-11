@@ -523,6 +523,12 @@ export function processar324(wb, filialId) {
         nomeCli = mCli[2].trim();
       }
 
+      // TRAVA DE SEGURANÇA: Se o cliente já existe no cadastro, usa o código oficial dele
+      const cliOficial = state.clientes.find(c => normalizarNomeCliente(c.nome) === normalizarNomeCliente(nomeCli));
+      if (cliOficial && cliOficial.codigo) {
+        codigoCli = cliOficial.codigo; 
+      }
+
       cl = {
         id: cliId, 
         nome: nomeCli, 
