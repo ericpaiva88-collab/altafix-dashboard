@@ -382,7 +382,7 @@ export async function sbTransferirCarteira(origemId, destinoId, filialId) {
 export async function sbUpsertCadastroClientes(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
   
-  // 1. DEDUPLICA PELO CÓDIGO (Evita o erro do ON CONFLICT)
+  // Deduplica para garantir que o próprio arquivo não envie o mesmo código duas vezes
   const dedup = {};
   lista.forEach(c => {
     if (!c.codigo) return;
@@ -394,7 +394,7 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
       cnpj: c.cnpj,
       telefone: c.telefone,
       cidade: c.cidade,
-      vendedor_id: null,
+      vendedor_id: null, // O 324 preencherá isso depois
       valor_total: 0,
       num_compras: 0,
       ultima_compra: null,
@@ -407,17 +407,15 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
   const payload = Object.values(dedup);
   let total = 0;
 
-  // 2. UPSERT USANDO O CÓDIGO COMO CHAVE
+  // Envia em lotes de 500 usando o Código como chave de conflito
   for (let i = 0; i < payload.length; i += 500) {
     const chunk = payload.slice(i, i + 500);
-    // Mudamos o onConflict para 'codigo'. (Se o banco exigir filial_id, troque para 'filial_id,codigo')
-    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'codigo' });
+    
+    // O onConflict usa a chave composta que criamos no banco
+    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'filial_id,codigo' });
     
     if (r.error) {
-      // Fallback de segurança: se o banco não tiver a constraint no código, usamos o ID (vai dar erro se já existir, mas não trava o sistema)
-      console.warn('Erro no upsert por código, tentando insert:', r.error.message);
-      const r2 = await session.sb.from('clientes').insert(chunk);
-      if (r2.error) throw new Error('Erro ao salvar cadastro de clientes: ' + r2.error.message);
+      throw new Error('Erro ao salvar cadastro de clientes: ' + r.error.message);
     }
     total += chunk.length;
   }
