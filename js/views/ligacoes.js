@@ -240,18 +240,22 @@ async function salvarLigacao(existente) {
     if (resultado.error) throw new Error(resultado.error.message);
 
     // =================================================================
-    // INTELIGÊNCIA DE VENDA: Atualiza o cadastro e agenda o próximo retorno
+    // INTELIGÊNCIA DE VENDA: Baixa automática nas tarefas antigas
     // =================================================================
     if (payload.status === 'venda') {
       const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === payload.cliente_norm);
       if (cli) {
-        // 1. Atualiza a última compra no banco de dados
         await session.sb.from('clientes').update({
           ultima_compra: data,
           num_compras: (cli.numCompras || 0) + 1
         }).eq('id', cli.id);
 
-        // 2. Agenda o próximo retorno automaticamente (se o usuário não digitou uma data)
+        await session.sb.from('ligacoes')
+          .update({ status: 'venda', proximo: null })
+          .eq('cliente_norm', payload.cliente_norm)
+          .in('status', ['prospeccao', 'retornar', 'aguardando'])
+          .neq('id', payload.id);
+
         if (!payload.proximo) {
           const ciclo = Math.max(1, cli.intervaloMedio || 30);
           const d = new Date(data + 'T12:00:00');

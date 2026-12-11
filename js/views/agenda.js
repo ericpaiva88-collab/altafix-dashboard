@@ -2,7 +2,7 @@
 // views/agenda.js — Fila de Trabalho (Lista + Modo Foco)
 // ============================================================
 
-import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
+import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, isoDate, diffDias, normalizarNomeCliente, abrirWhatsApp, toast } from '../utils.js';
 import { filialNoEscopo } from '../calc.js';
 import { imprimirHTML } from './painel.js';
@@ -142,7 +142,6 @@ function renderModoListaView() {
     const tel = obterTelefoneCliente(f);
     let btnZap = '';
     
-    // LÓGICA DEFINITIVA DO WHATSAPP
     let nomeVendedorZap = f.vendedor;
     if (session.vendedor && session.vendedor.papel !== 'diretor') {
        nomeVendedorZap = session.vendedor.nome;
@@ -235,7 +234,6 @@ function renderModoFocoView() {
   const item = focoFila[focoIndex];
   const telefone = obterTelefoneCliente(item);
   
-  // LÓGICA DEFINITIVA DO WHATSAPP
   let nomeVendedorZap = item.vendedor !== '—' ? item.vendedor : '';
   if (session.vendedor && session.vendedor.papel !== 'diretor') {
      nomeVendedorZap = session.vendedor.nome;
@@ -335,6 +333,7 @@ function gerarFila(fBusca, fTipo, fVend) {
         (normalizarNomeCliente(c.nome) === normalizarNomeCliente(l.empresa))
       );
       
+      // TRAVA AQUI: Se já comprou depois do agendamento, ignora a tarefa
       if (cli && cli.ultimaCompra && cli.ultimaCompra >= l.proximo) {
           return;
       }
@@ -374,6 +373,9 @@ function gerarFila(fBusca, fTipo, fVend) {
     const v = state.vendedores.find(x => x.id === c.vendedor);
 
     if (fator < 0.8) return; 
+
+    // TRAVA EXTRA: Se comprou nos últimos 3 dias, ignora qualquer alerta de recompra
+    if (dias <= 3) return; 
 
     let tipo = 'recompra';
     let label = 'Recompra Esperada';
