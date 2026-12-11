@@ -595,7 +595,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
         p.cnpj = p.cnpj || target.cnpj;
         p.telefone = p.telefone || target.telefone;
         p.cidade = p.cidade || target.cidade;
-        p.codigo = p.codigo || target.codigo;
+        p.codigo = target.codigo || p.codigo; // Agora ele protege o código que já existe no banco
         paraAtualizar.push(p);
      } else {
         paraInserir.push(p);
