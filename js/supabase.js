@@ -437,13 +437,7 @@ export function construirMapaVendedores() {
 export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   if (!lista || lista.length === 0) return 0;
   
-  // 1. Baixa a lista de clientes que já existem no banco (vindos do Cadastro)
-  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
-  const mapaClientes = {};
-  (existentes.data || []).forEach(c => {
-    mapaClientes[normalizarNomeCliente(c.nome)] = c;
-  });
-
+  // 1. Salva o histórico em 'clientes_importacoes'
   const porPeriodo = {};
   lista.forEach(c => {
     const pIni = c.periodoIni || '';
@@ -455,8 +449,6 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   });
 
   const periodos = Object.keys(porPeriodo);
-  
-  // 2. Salva o histórico em 'clientes_importacoes'
   for (let pIdx = 0; pIdx < periodos.length; pIdx++) {
     const p = porPeriodo[periodos[pIdx]];
     const clientesDoPeriodo = p.clientes;
@@ -483,28 +475,48 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
 
     const del = await session.sb.from('clientes_importacoes')
       .delete().eq('filial_id', filialId).eq('periodo_ini', p.pIni).eq('periodo_fim', p.pFim);
-    if (del.error) throw new Error('clientes_importacoes delete: ' + del.error.message);
+    if (del.error) throw new Error('Erro ao limpar importações antigas: ' + del.error.message);
 
     for (let i = 0; i < payload.length; i += 500) {
       const chunk = payload.slice(i, i + 500);
       const r = await session.sb.from('clientes_importacoes').upsert(chunk, { onConflict: 'filial_id,periodo_ini,periodo_fim,cliente_norm' });
-      if (r.error) throw new Error('clientes_importacoes upsert: ' + r.error.message);
+      if (r.error) throw new Error('Erro ao salvar histórico de importação: ' + r.error.message);
     }
   }
 
-  // 3. Agrega os dados para atualizar a tabela 'clientes'
+  // 2. Agrupa os dados pelo ID ÚNICO do cliente
+  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
+  const mapaClientes = {};
+  (existentes.data || []).forEach(c => {
+    mapaClientes[normalizarNomeCliente(c.nome)] = c;
+  });
+
   const todas = await sbFetchAll('clientes_importacoes', { eq: { filial_id: filialId }, order: { column: 'periodo_fim', options: { ascending: false } } });
-  const agregado = {};
+  
+  const agregadoPorId = {};
+  
   (todas.data || []).forEach(row => {
-    const k = row.cliente_norm;
-    if (!agregado[k]) {
-      agregado[k] = {
-        filial_id: filialId, vendedor_id: row.vendedor_id, nome: row.nome, codigo: row.codigo,
-        cidade: row.cidade, uf: row.uf, valor_total: 0, num_compras: 0,
-        ultima_compra: null, primeira_compra: null, _datas: [], _periodos: []
+    const norm = row.cliente_norm;
+    const cli = mapaClientes[norm];
+    if (!cli) return; // Se não achou no cadastro (por divergência de nome), ignora
+
+    if (!agregadoPorId[cli.id]) {
+      agregadoPorId[cli.id] = {
+        id: cli.id,
+        codigo: cli.codigo,
+        vendedor_id: cli.vendedor_id,
+        valor_total: 0,
+        num_compras: 0,
+        ultima_compra: null,
+        primeira_compra: null,
+        cidade: cli.cidade,
+        uf: cli.uf,
+        _datas: [],
+        _periodos: []
       };
     }
-    const a = agregado[k];
+    
+    const a = agregadoPorId[cli.id];
     a.valor_total += Number(row.valor) || 0;
     a.num_compras += Number(row.num_compras) || 0;
 
@@ -520,74 +532,62 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   });
 
   const paraAtualizar = [];
-  let ignorados = 0;
 
-  Object.values(agregado).forEach(a => {
-    const norm = normalizarNomeCliente(a.nome);
-    const cli = mapaClientes[norm]; // Busca o cliente no cadastro oficial
-
-    if (cli) {
-      // Se o cliente existe no cadastro, atualiza as métricas
-      a._datas.sort();
-      let intervaloMedio = 30;
-      if (a._datas.length > 1) {
-        const diffs = [];
-        for (let d = 1; d < a._datas.length; d++) {
-          const diff = diffDias(a._datas[d - 1], a._datas[d]);
-          if (diff > 0) diffs.push(diff);
-        }
-        if (diffs.length > 0) {
-          diffs.sort((x, y) => x - y);
-          const mid = Math.floor(diffs.length / 2);
-          intervaloMedio = diffs.length % 2 === 1 ? diffs[mid] : Math.round((diffs[mid - 1] + diffs[mid]) / 2);
-        }
+  Object.values(agregadoPorId).forEach(a => {
+    a._datas.sort();
+    let intervaloMedio = 30;
+    if (a._datas.length > 1) {
+      const diffs = [];
+      for (let d = 1; d < a._datas.length; d++) {
+        const diff = diffDias(a._datas[d - 1], a._datas[d]);
+        if (diff > 0) diffs.push(diff);
       }
-      if (intervaloMedio < 1) intervaloMedio = 1;
-
-      let valorMedioMensal = 0;
-      if (a._periodos.length > 0 && a.ultima_compra) {
-        a._periodos.sort((p1, p2) => (p1.periodoIni || '').localeCompare(p2.periodoIni || ''));
-        const ultima = new Date(a.ultima_compra + 'T12:00:00');
-        const corte = new Date(ultima); corte.setDate(corte.getDate() - 90);
-        const corteIso = corte.getFullYear() + '-' + String(corte.getMonth() + 1).padStart(2, '0') + '-' + String(corte.getDate()).padStart(2, '0');
-        const recentes = a._periodos.filter(p => p.periodoIni >= corteIso && p.periodoIni <= a.ultima_compra);
-        if (recentes.length > 0) {
-          valorMedioMensal = recentes.reduce((s, p) => s + p.valor, 0) / 3;
-        } else {
-          const span = diffDias(a.primeira_compra, a.ultima_compra);
-          const meses = Math.max(1, Math.round(span / 30) + 1);
-          valorMedioMensal = a.valor_total / meses;
-        }
+      if (diffs.length > 0) {
+        diffs.sort((x, y) => x - y);
+        const mid = Math.floor(diffs.length / 2);
+        intervaloMedio = diffs.length % 2 === 1 ? diffs[mid] : Math.round((diffs[mid - 1] + diffs[mid]) / 2);
       }
-
-      paraAtualizar.push({
-        id: cli.id,
-        codigo: cli.codigo, // Mantém o código do Cadastro
-        vendedor_id: a.vendedor_id || cli.vendedor_id,
-        valor_total: a.valor_total,
-        num_compras: a.num_compras,
-        ultima_compra: a.ultima_compra,
-        primeira_compra: a.primeira_compra,
-        intervalo_medio: intervaloMedio,
-        valor_medio_mensal: valorMedioMensal,
-        cidade: cli.cidade || a.cidade,
-        uf: cli.uf || a.uf
-      });
-    } else {
-      // O 324 trouxe um cliente que NÃO está no Cadastro. Nós simplesmente ignoramos!
-      ignorados++;
     }
+    if (intervaloMedio < 1) intervaloMedio = 1;
+
+    let valorMedioMensal = 0;
+    if (a._periodos.length > 0 && a.ultima_compra) {
+      a._periodos.sort((p1, p2) => (p1.periodoIni || '').localeCompare(p2.periodoIni || ''));
+      const ultima = new Date(a.ultima_compra + 'T12:00:00');
+      const corte = new Date(ultima); corte.setDate(corte.getDate() - 90);
+      const corteIso = corte.getFullYear() + '-' + String(corte.getMonth() + 1).padStart(2, '0') + '-' + String(corte.getDate()).padStart(2, '0');
+      const recentes = a._periodos.filter(p => p.periodoIni >= corteIso && p.periodoIni <= a.ultima_compra);
+      if (recentes.length > 0) {
+        valorMedioMensal = recentes.reduce((s, p) => s + p.valor, 0) / 3;
+      } else {
+        const span = diffDias(a.primeira_compra, a.ultima_compra);
+        const meses = Math.max(1, Math.round(span / 30) + 1);
+        valorMedioMensal = a.valor_total / meses;
+      }
+    }
+
+    paraAtualizar.push({
+      id: a.id,
+      codigo: a.codigo,
+      vendedor_id: a.vendedor_id,
+      valor_total: a.valor_total,
+      num_compras: a.num_compras,
+      ultima_compra: a.ultima_compra,
+      primeira_compra: a.primeira_compra,
+      intervalo_medio: intervaloMedio,
+      valor_medio_mensal: valorMedioMensal,
+      cidade: a.cidade || null,
+      uf: a.uf || null
+    });
   });
 
-  if (ignorados > 0) {
-    console.warn(`⚠️ ${ignorados} clientes do 324 não foram encontrados no Cadastro e foram ignorados.`);
-  }
-
-  // Atualiza em lotes na tabela 'clientes'
+  // 3. Atualiza a tabela principal 'clientes'
   for (let i = 0; i < paraAtualizar.length; i += 500) {
     const chunk = paraAtualizar.slice(i, i + 500);
     const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
-    if (r.error) console.warn('Erro update clientes lote', r.error);
+    if (r.error) {
+      throw new Error('Erro ao atualizar as métricas de vendas dos clientes: ' + r.error.message);
+    }
   }
 
   return paraAtualizar.length;
