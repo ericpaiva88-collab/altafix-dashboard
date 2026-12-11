@@ -221,7 +221,15 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
 
     const reg = { nome: info.nome, codigo: info.codigo, cidade: info.cidade, valorAtual: vAt, valorAnterior: vAnt, delta };
 
-    const cid = info.cidade || 'Sem Cidade';
+    // CORREÇÃO: Se a cidade estiver vazia ou for "Sem Cidade", força para "MARABÁ"
+    let cid = info.cidade;
+    if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') {
+      cid = 'MARABÁ';
+    }
+    
+    // Atualiza o objeto do registro para aparecer na lista corretamente
+    reg.cidade = cid; 
+
     cidadesAt[cid] = (cidadesAt[cid] || 0) + vAt;
     cidadesAnt[cid] = (cidadesAnt[cid] || 0) + vAnt;
 
