@@ -309,6 +309,9 @@ function obterTelefoneCliente(item) {
   return null;
 }
 
+// ============================================================
+// A MÁGICA DO CRUZAMENTO ESTÁ AQUI
+// ============================================================
 function gerarFila(fBusca, fTipo, fVend) {
   const hj = isoDate(new Date());
   let fila = [];
@@ -328,12 +331,18 @@ function gerarFila(fBusca, fTipo, fVend) {
     if (l.proximo <= hj) {
       const atrasado = l.proximo < hj;
       const v = state.vendedores.find(x => x.id === l.vendedor);
+      
+      // CORREÇÃO: Limpa o nome da ligação (remove "54429715 " do começo) para achar o cliente real
+      let ncLimpo = l.empresa || '';
+      const mCli = ncLimpo.match(/^(\d+)\s+(.*)$/);
+      if (mCli) ncLimpo = mCli[2].trim();
+      
       const cli = state.clientes.find(c => 
         (l.codigo && c.codigo === l.codigo) || 
-        (normalizarNomeCliente(c.nome) === normalizarNomeCliente(l.empresa))
+        (normalizarNomeCliente(c.nome) === normalizarNomeCliente(ncLimpo))
       );
       
-      // TRAVA AQUI: Se já comprou depois do agendamento, ignora a tarefa
+      // TRAVA: Se achou o cliente e ele comprou depois do agendamento, ignora.
       if (cli && cli.ultimaCompra && cli.ultimaCompra >= l.proximo) {
           return;
       }
@@ -343,9 +352,9 @@ function gerarFila(fBusca, fTipo, fVend) {
         tipo: atrasado ? 'atrasados' : 'hoje',
         tipoLabel: atrasado ? 'Retorno Atrasado' : 'Retorno Hoje',
         tipoBadge: atrasado ? 'danger' : 'warn',
-        cliente: cli ? cli.nome : l.empresa,
-        codigo: l.codigo || (cli ? cli.codigo : ''),
-        cidade: l.cidade || (cli ? cli.cidade : ''),
+        cliente: cli ? cli.nome : ncLimpo, // Usa o nome limpo se não achar no banco
+        codigo: cli ? (cli.codigo || l.codigo) : l.codigo, // Prioriza o código do banco real
+        cidade: cli ? (cli.cidade || l.cidade) : l.cidade,
         contexto: atrasado ? `Agendado para ${l.proximo.split('-').reverse().join('/')} (${diffDias(l.proximo, hj)}d atrás)` : 'Agendado para hoje',
         vendedor: v ? v.nome : '—',
         vendedorId: l.vendedor,
@@ -373,9 +382,7 @@ function gerarFila(fBusca, fTipo, fVend) {
     const v = state.vendedores.find(x => x.id === c.vendedor);
 
     if (fator < 0.8) return; 
-
-    // TRAVA EXTRA: Se comprou nos últimos 3 dias, ignora qualquer alerta de recompra
-    if (dias <= 3) return; 
+    if (dias <= 3) return; // Trava extra de recompra
 
     let tipo = 'recompra';
     let label = 'Recompra Esperada';
