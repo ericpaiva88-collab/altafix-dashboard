@@ -466,7 +466,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
 
     const payload = Object.values(dedup).map(c => ({
       filial_id: filialId, periodo_ini: p.pIni, periodo_fim: p.pFim,
-      cliente_norm: normalizarNomeCliente(c.nome), nome: c.nome,
+      cliente_norm: normalizarNomeCliente(c.nome), nome: c.nome || 'Cliente Sem Nome',
       codigo: c.codigo || null, cidade: c.cidade || null, uf: c.uf || null,
       vendedor_id: c.vendedor && vendedoresMap[c.vendedor] ? vendedoresMap[c.vendedor] : null,
       valor: c.valorTotal || 0, num_compras: c.numCompras || 0,
@@ -488,7 +488,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
   const mapaClientes = {};
   (existentes.data || []).forEach(c => {
-    mapaClientes[normalizarNomeCliente(c.nome)] = c;
+    mapaClientes[normalizarNomeCliente(c.nome || '')] = c;
   });
 
   const todas = await sbFetchAll('clientes_importacoes', { eq: { filial_id: filialId }, order: { column: 'periodo_fim', options: { ascending: false } } });
@@ -503,15 +503,16 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     if (!agregadoPorId[cli.id]) {
       agregadoPorId[cli.id] = {
         id: cli.id,
-        nome: cli.nome, // <--- CORREÇÃO: Adicionado o nome aqui
-        codigo: cli.codigo,
+        filial_id: cli.filial_id || filialId,
+        nome: cli.nome || row.nome || 'Cliente Sem Nome', // Trava para evitar erro de NULL
+        codigo: cli.codigo || row.codigo,
         vendedor_id: cli.vendedor_id,
         valor_total: 0,
         num_compras: 0,
         ultima_compra: null,
         primeira_compra: null,
-        cidade: cli.cidade,
-        uf: cli.uf,
+        cidade: cli.cidade || row.cidade,
+        uf: cli.uf || row.uf,
         _datas: [],
         _periodos: []
       };
@@ -569,7 +570,8 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
 
     paraAtualizar.push({
       id: a.id,
-      nome: a.nome, // <--- CORREÇÃO: Adicionado o nome aqui para o banco não reclamar de NULL
+      filial_id: a.filial_id,
+      nome: a.nome,
       codigo: a.codigo,
       vendedor_id: a.vendedor_id,
       valor_total: a.valor_total,
