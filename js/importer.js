@@ -514,20 +514,17 @@ export function processar324(wb, filialId) {
       cliId = 'cli_' + ncStr.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 40);
       cliNorm = normalizarNomeCliente(ncStr);
       
+      // =========================================================
+      // CORREÇÃO APLICADA AQUI: Não corta o número do nome (CNPJ/MEI)
+      // =========================================================
+      let nomeCli = ncStr; 
       let codigoCli = null;
-      let nomeCli = ncStr;
-      
-      const mCli = ncStr.match(/^(\d+)\s+(.*)$/);
-      if (mCli) {
-        codigoCli = mCli[1];
-        nomeCli = mCli[2].trim();
-      }
 
-      // TRAVA DE SEGURANÇA: Se o cliente já existe no cadastro, usa o código oficial dele
       const cliOficial = state.clientes.find(c => normalizarNomeCliente(c.nome) === normalizarNomeCliente(nomeCli));
       if (cliOficial && cliOficial.codigo) {
         codigoCli = cliOficial.codigo; 
       }
+      // =========================================================
 
       cl = {
         id: cliId, 
