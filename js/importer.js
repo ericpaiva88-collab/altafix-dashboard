@@ -55,7 +55,7 @@ function checarPeriodoNoBanco(filialId, pIni, pFim) {
 }
 
 // ============================================================
-// CADASTRO DE CLIENTES
+// CADASTRO DE CLIENTES (VERSÃO BLINDADA)
 // ============================================================
 export function importarCadastroClientes(entrada, escopoAtual) {
   return new Promise((resolve) => {
@@ -75,21 +75,22 @@ export function importarCadastroClientes(entrada, escopoAtual) {
 
         const clientesBase = [];
         
-        // Acha a linha de cabeçalho
+        // 1. ACHA A LINHA DO CABEÇALHO
         let headerIdx = -1;
-        for (let i = 0; i < Math.min(rows.length, 20); i++) {
+        for (let i = 0; i < Math.min(rows.length, 30); i++) {
           if (!rows[i]) continue;
           const rowStr = rows[i].join(' ').toUpperCase();
-          if (rowStr.includes('CÓDIGO') || rowStr.includes('CODIGO')) {
+          if ((rowStr.includes('CÓDIGO') || rowStr.includes('CODIGO')) && rowStr.includes('NOME')) {
             headerIdx = i;
             break;
           }
         }
         
-        if (headerIdx < 0) headerIdx = 8; // Fallback caso não ache o cabeçalho
+        if (headerIdx < 0) throw new Error('Cabeçalho não encontrado na planilha de Cadastro. Verifique se a planilha tem as colunas "Código" e "Nome".');
 
-        const header = rows[headerIdx] || [];
+        const header = rows[headerIdx];
         
+        // 2. MAPEIA AS COLUNAS
         const getIdx = (terms) => {
           for (let i = 0; i < header.length; i++) {
             const val = String(header[i] || '').toUpperCase();
@@ -98,30 +99,34 @@ export function importarCadastroClientes(entrada, escopoAtual) {
           return -1;
         };
 
-        const idxCod = getIdx(['CÓDIGO', 'CODIGO']) !== -1 ? getIdx(['CÓDIGO', 'CODIGO']) : 0;
-        const idxNome = getIdx(['NOME', 'RAZÃO']) !== -1 ? getIdx(['NOME', 'RAZÃO']) : 1;
-        const idxCnpj = getIdx(['CNPJ', 'CPF']) !== -1 ? getIdx(['CNPJ', 'CPF']) : 3;
-        const idxCid = getIdx(['CIDADE']) !== -1 ? getIdx(['CIDADE']) : 4;
-        const idxFone = getIdx(['FONE', 'TELEFONE']) !== -1 ? getIdx(['FONE', 'TELEFONE']) : 5;
+        const idxCod = getIdx(['CÓDIGO', 'CODIGO']);
+        const idxNome = getIdx(['NOME', 'RAZÃO']);
+        const idxCnpj = getIdx(['CNPJ', 'CPF']);
+        const idxCid = getIdx(['CIDADE']);
+        const idxFone = getIdx(['FONE', 'TELEFONE']);
 
+        if (idxCod === -1 || idxNome === -1) throw new Error('As colunas "Código" ou "Nome" não foram encontradas.');
+
+        // 3. LEITURA IGNORANDO CABEÇALHOS REPETIDOS
         for (let i = headerIdx + 1; i < rows.length; i++) {
           const r = rows[i];
-          if (!r || !r[idxCod]) continue;
-          
-          const codigo = String(r[idxCod] || '').trim();
-          let nome = String(r[idxNome] || '').trim();
-          const cnpj = String(r[idxCnpj] || '').trim();
-          const cidade = String(r[idxCid] || '').trim();
-          const telefone = String(r[idxFone] || '').trim();
+          if (!r) continue;
 
-          if (!codigo || !nome) continue;
+          const codigo = idxCod >= 0 ? String(r[idxCod] || '').trim() : '';
+          let nome = idxNome >= 0 ? String(r[idxNome] || '').trim() : '';
 
-          nome = nome.replace(/^\d+\s*-\s*/, '').trim();
+          // TRAVA DE SEGURANÇA: Se o código não for um número, ou for lixo do MaxData, pula a linha
+          if (!codigo || isNaN(Number(codigo))) continue;
+          if (!nome || nome.toUpperCase().includes('MAXDATA') || nome.toUpperCase().includes('RAZÃO SOCIAL')) continue;
 
-          clientesBase.push({
-            codigo, nome, cnpj, cidade, telefone, filialId: fid
-          });
+          const cnpj = idxCnpj >= 0 ? String(r[idxCnpj] || '').trim() : '';
+          const cidade = idxCid >= 0 ? String(r[idxCid] || '').trim() : '';
+          const telefone = idxFone >= 0 ? String(r[idxFone] || '').trim() : '';
+
+          clientesBase.push({ codigo, nome, cnpj, cidade, telefone, filialId: fid });
         }
+
+        if (clientesBase.length === 0) throw new Error('Nenhum cliente válido encontrado na planilha.');
 
         basesPreview.cadastroClientes = clientesBase;
         basesPreview.filialImport = fid;

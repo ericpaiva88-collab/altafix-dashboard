@@ -8,10 +8,6 @@ import { normalizarNomeCliente, diffDias, isoDate } from './utils.js';
 const SUPABASE_URL = 'https://yrrazohgaopcudgmvxkv.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_3CiOUhLIPV9Ze3gCHfvzOg_4AMGiZeb';
 
-// ============================================================
-// INICIALIZAÇÃO E AUTH
-// ============================================================
-
 export function sbInit() {
   if (typeof supabase === 'undefined') return false;
   session.sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -380,75 +376,39 @@ export async function sbTransferirCarteira(origemId, destinoId, filialId) {
   return true;
 }
 
+// ============================================================
+// A MÁGICA DO CRUZAMENTO DE CÓDIGO ESTÁ AQUI
+// ============================================================
 export async function sbUpsertCadastroClientes(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
   
-  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
-  const mapNomeExato = {};
-  
-  (existentes.data || []).forEach(c => {
-     if (c.nome) mapNomeExato[c.nome.trim()] = c;
-  });
+  // Mapeia a lista do Cadastro (importer) para a estrutura da tabela 'clientes'
+  const payload = lista.map(c => ({
+    filial_id: filialId,
+    codigo: c.codigo, // Código oficial do MaxData
+    nome: c.nome,
+    cnpj: c.cnpj,
+    telefone: c.telefone,
+    cidade: c.cidade,
+    vendedor_id: null, // Será preenchido no 324
+    valor_total: 0,
+    num_compras: 0,
+    ultima_compra: null,
+    primeira_compra: null,
+    intervalo_medio: 30,
+    valor_medio_mensal: 0
+  }));
 
-  const paraAtualizar = [];
-  const paraInserir = [];
-
-  for (const c of lista) {
-     const nomeLimpo = String(c.nome || '').trim();
-     let target = mapNomeExato[nomeLimpo];
-     
-     if (!target) {
-        const normPlanilha = normalizarNomeCliente(nomeLimpo);
-        for (const ex of existentes.data) {
-           if (normalizarNomeCliente(ex.nome) === normPlanilha) {
-               target = ex;
-               break;
-           }
-        }
-     }
-
-     if (target) {
-        paraAtualizar.push({
-           id: target.id,
-           codigo: c.codigo || target.codigo,
-           cnpj: c.cnpj || target.cnpj,
-           telefone: c.telefone || target.telefone,
-           cidade: c.cidade || target.cidade
-        });
-     } else {
-        paraInserir.push({
-           filial_id: filialId,
-           codigo: c.codigo,
-           nome: nomeLimpo,
-           cnpj: c.cnpj,
-           telefone: c.telefone,
-           cidade: c.cidade,
-           vendedor_id: null,
-           valor_total: 0,
-           num_compras: 0,
-           ultima_compra: null,
-           primeira_compra: null,
-           intervalo_medio: 30,
-           valor_medio_mensal: 0
-        });
-     }
+  let total = 0;
+  // Insere/Atualiza em lotes de 500
+  for (let i = 0; i < payload.length; i += 500) {
+    const chunk = payload.slice(i, i + 500);
+    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'filial_id,nome' });
+    if (r.error) throw new Error('Erro ao salvar cadastro de clientes: ' + r.error.message);
+    total += chunk.length;
   }
 
-  // OTIMIZAÇÃO: Atualiza em lotes
-  for (let i = 0; i < paraAtualizar.length; i += 500) {
-    const chunk = paraAtualizar.slice(i, i + 500);
-    const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
-    if (r.error) console.warn('Erro update cadastro em lote:', r.error);
-  }
-
-  // OTIMIZAÇÃO: Insere em lotes
-  for (let i = 0; i < paraInserir.length; i += 500) {
-    const chunk = paraInserir.slice(i, i + 500);
-    const r = await session.sb.from('clientes').insert(chunk);
-    if (r.error) console.warn('Erro insert cadastro em lote:', r.error);
-  }
-
-  return paraAtualizar.length + paraInserir.length;
+  return total;
 }
 
 export function construirMapaVendedores() {
@@ -464,6 +424,14 @@ export function construirMapaVendedores() {
 
 export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   if (!lista || lista.length === 0) return 0;
+  
+  // 1. Baixa a lista de clientes que já existem no banco (vindos do Cadastro)
+  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
+  const mapaClientes = {};
+  (existentes.data || []).forEach(c => {
+    mapaClientes[normalizarNomeCliente(c.nome)] = c;
+  });
+
   const porPeriodo = {};
   lista.forEach(c => {
     const pIni = c.periodoIni || '';
@@ -475,6 +443,8 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   });
 
   const periodos = Object.keys(porPeriodo);
+  
+  // 2. Salva o histórico em 'clientes_importacoes'
   for (let pIdx = 0; pIdx < periodos.length; pIdx++) {
     const p = porPeriodo[periodos[pIdx]];
     const clientesDoPeriodo = p.clientes;
@@ -510,6 +480,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     }
   }
 
+  // 3. Agrega os dados para atualizar a tabela 'clientes'
   const todas = await sbFetchAll('clientes_importacoes', { eq: { filial_id: filialId }, order: { column: 'periodo_fim', options: { ascending: false } } });
   const agregado = {};
   (todas.data || []).forEach(row => {
@@ -536,92 +507,78 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     a._periodos.push({ periodoIni: row.periodo_ini, valor: Number(row.valor) || 0 });
   });
 
-  const payloadFinal = Object.values(agregado).map(a => {
-    a._datas.sort();
-    let intervaloMedio = 30;
-    if (a._datas.length > 1) {
-      const diffs = [];
-      for (let d = 1; d < a._datas.length; d++) {
-        const diff = diffDias(a._datas[d - 1], a._datas[d]);
-        if (diff > 0) diffs.push(diff);
-      }
-      if (diffs.length > 0) {
-        diffs.sort((x, y) => x - y);
-        const mid = Math.floor(diffs.length / 2);
-        intervaloMedio = diffs.length % 2 === 1 ? diffs[mid] : Math.round((diffs[mid - 1] + diffs[mid]) / 2);
-      }
-    }
-    if (intervaloMedio < 1) intervaloMedio = 1;
-
-    let valorMedioMensal = 0;
-    if (a._periodos.length > 0 && a.ultima_compra) {
-      a._periodos.sort((p1, p2) => (p1.periodoIni || '').localeCompare(p2.periodoIni || ''));
-      const ultima = new Date(a.ultima_compra + 'T12:00:00');
-      const corte = new Date(ultima); corte.setDate(corte.getDate() - 90);
-      const corteIso = corte.getFullYear() + '-' + String(corte.getMonth() + 1).padStart(2, '0') + '-' + String(corte.getDate()).padStart(2, '0');
-      const recentes = a._periodos.filter(p => p.periodoIni >= corteIso && p.periodoIni <= a.ultima_compra);
-      if (recentes.length > 0) {
-        valorMedioMensal = recentes.reduce((s, p) => s + p.valor, 0) / 3;
-      } else {
-        const span = diffDias(a.primeira_compra, a.ultima_compra);
-        const meses = Math.max(1, Math.round(span / 30) + 1);
-        valorMedioMensal = a.valor_total / meses;
-      }
-    }
-
-    return {
-      filial_id: a.filial_id, vendedor_id: a.vendedor_id, nome: a.nome, codigo: a.codigo,
-      cidade: a.cidade, uf: a.uf, valor_total: a.valor_total, num_compras: a.num_compras,
-      ultima_compra: a.ultima_compra, primeira_compra: a.primeira_compra,
-      intervalo_medio: intervaloMedio, valor_medio_mensal: valorMedioMensal
-    };
-  });
-
-  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
-  const mapExistentes = {};
-  (existentes.data || []).forEach(c => {
-     mapExistentes[normalizarNomeCliente(c.nome)] = c;
-  });
-
-  let total = 0;
-  const paraInserir = [];
   const paraAtualizar = [];
+  let ignorados = 0;
 
-  payloadFinal.forEach(p => {
-     const norm = normalizarNomeCliente(p.nome);
-     const target = mapExistentes[norm];
-           if (target) {
-        p.id = target.id;
-        p.cnpj = p.cnpj || target.cnpj;
-        p.telefone = p.telefone || target.telefone;
-        p.cidade = p.cidade || target.cidade;
-        
-        // TRAVA MÁXIMA: Se já existe código no banco, mantém. Se não, usa o que veio.
-        p.codigo = target.codigo || p.codigo; 
-        
-        paraAtualizar.push(p);
-     } else {
-        paraInserir.push(p);
-     }
+  Object.values(agregado).forEach(a => {
+    const norm = normalizarNomeCliente(a.nome);
+    const cli = mapaClientes[norm]; // Busca o cliente no cadastro oficial
+
+    if (cli) {
+      // Se o cliente existe no cadastro, atualiza as métricas
+      a._datas.sort();
+      let intervaloMedio = 30;
+      if (a._datas.length > 1) {
+        const diffs = [];
+        for (let d = 1; d < a._datas.length; d++) {
+          const diff = diffDias(a._datas[d - 1], a._datas[d]);
+          if (diff > 0) diffs.push(diff);
+        }
+        if (diffs.length > 0) {
+          diffs.sort((x, y) => x - y);
+          const mid = Math.floor(diffs.length / 2);
+          intervaloMedio = diffs.length % 2 === 1 ? diffs[mid] : Math.round((diffs[mid - 1] + diffs[mid]) / 2);
+        }
+      }
+      if (intervaloMedio < 1) intervaloMedio = 1;
+
+      let valorMedioMensal = 0;
+      if (a._periodos.length > 0 && a.ultima_compra) {
+        a._periodos.sort((p1, p2) => (p1.periodoIni || '').localeCompare(p2.periodoIni || ''));
+        const ultima = new Date(a.ultima_compra + 'T12:00:00');
+        const corte = new Date(ultima); corte.setDate(corte.getDate() - 90);
+        const corteIso = corte.getFullYear() + '-' + String(corte.getMonth() + 1).padStart(2, '0') + '-' + String(corte.getDate()).padStart(2, '0');
+        const recentes = a._periodos.filter(p => p.periodoIni >= corteIso && p.periodoIni <= a.ultima_compra);
+        if (recentes.length > 0) {
+          valorMedioMensal = recentes.reduce((s, p) => s + p.valor, 0) / 3;
+        } else {
+          const span = diffDias(a.primeira_compra, a.ultima_compra);
+          const meses = Math.max(1, Math.round(span / 30) + 1);
+          valorMedioMensal = a.valor_total / meses;
+        }
+      }
+
+      paraAtualizar.push({
+        id: cli.id,
+        codigo: cli.codigo, // Mantém o código do Cadastro
+        vendedor_id: a.vendedor_id || cli.vendedor_id,
+        valor_total: a.valor_total,
+        num_compras: a.num_compras,
+        ultima_compra: a.ultima_compra,
+        primeira_compra: a.primeira_compra,
+        intervalo_medio: intervaloMedio,
+        valor_medio_mensal: valorMedioMensal,
+        cidade: cli.cidade || a.cidade,
+        uf: cli.uf || a.uf
+      });
+    } else {
+      // O 324 trouxe um cliente que NÃO está no Cadastro. Nós simplesmente ignoramos!
+      ignorados++;
+    }
   });
 
-  // OTIMIZAÇÃO: Upsert em lotes de atualizações
+  if (ignorados > 0) {
+    console.warn(`⚠️ ${ignorados} clientes do 324 não foram encontrados no Cadastro e foram ignorados.`);
+  }
+
+  // Atualiza em lotes na tabela 'clientes'
   for (let i = 0; i < paraAtualizar.length; i += 500) {
     const chunk = paraAtualizar.slice(i, i + 500);
     const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
     if (r.error) console.warn('Erro update clientes lote', r.error);
-    total += chunk.length;
   }
 
-  // OTIMIZAÇÃO: Insert em lotes de novos
-  for (let i = 0; i < paraInserir.length; i += 500) {
-    const chunk = paraInserir.slice(i, i + 500);
-    const r = await session.sb.from('clientes').insert(chunk);
-    if (r.error) throw new Error('clientes insert: ' + r.error.message);
-    total += chunk.length;
-  }
-
-  return total;
+  return paraAtualizar.length;
 }
 
 export async function sbUpsertProdutos(lista, filialId) {
