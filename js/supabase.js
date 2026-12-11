@@ -498,11 +498,12 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   (todas.data || []).forEach(row => {
     const norm = row.cliente_norm;
     const cli = mapaClientes[norm];
-    if (!cli) return; // Se não achou no cadastro (por divergência de nome), ignora
+    if (!cli) return; // Se não achou no cadastro, ignora
 
     if (!agregadoPorId[cli.id]) {
       agregadoPorId[cli.id] = {
         id: cli.id,
+        nome: cli.nome, // <--- CORREÇÃO: Adicionado o nome aqui
         codigo: cli.codigo,
         vendedor_id: cli.vendedor_id,
         valor_total: 0,
@@ -568,6 +569,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
 
     paraAtualizar.push({
       id: a.id,
+      nome: a.nome, // <--- CORREÇÃO: Adicionado o nome aqui para o banco não reclamar de NULL
       codigo: a.codigo,
       vendedor_id: a.vendedor_id,
       valor_total: a.valor_total,
