@@ -399,16 +399,16 @@ body {
 ::-webkit-scrollbar-track { background: #F1F5F9; }
 ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 6px; border: 2px solid #F1F5F9; }
 ::-webkit-scrollbar-thumb:hover { background: #94A3B8; }
+
 /* ============================================================
    MOBILE — Inteligência Geográfica + Mapa de Calor (Etapa 3)
    ============================================================ */
 @media (max-width: 768px) {
 
-  /* --- Heatmap: coluna do vendedor fixa + células compactas --- */
   .heatmap-table {
     border-spacing: 2px;
     font-size: 11px;
-    min-width: 640px; /* força scroll horizontal sem espremer os meses */
+    min-width: 640px;
   }
   .heatmap-table th:first-child,
   .heatmap-row-header {
@@ -438,12 +438,10 @@ body {
     font-size: 10px;
   }
 
-  /* --- Geo: gráficos um pouco mais baixos no celular --- */
   #analise-painel-geo div[style*="height: 300px"] {
     height: 240px !important;
   }
 
-  /* --- Geo: período-bar empilhado no celular --- */
   #analise-painel-geo .periodo-bar > div {
     flex-direction: column;
     align-items: stretch !important;
@@ -457,14 +455,134 @@ body {
     width: 100%;
   }
 
-  /* --- Geo: tabela em cards (já usa .tabela-cockpit) --- */
   #tbody-geo-tabela tr td:first-child {
     font-weight: 700;
   }
 
-  /* --- Sub-tabs: mais confortáveis para o toque --- */
   #analise-subtabs button {
     padding: 12px 14px;
     font-size: 12.5px;
+  }
+}
+
+/* ============================================================
+   MOBILE — Consolidação Cockpit Período + MoM (Etapa 3.1)
+   ------------------------------------------------------------
+   Corrige:
+   - Overflow horizontal do Cockpit no modo Por Período
+   - Filtros de data/selects espremendo a tela
+   - MoM: impacto e listas em 1 coluna (valores não são mais
+     cortados com "...")
+   - Títulos de card empilhados em Geo/MoM/Heatmap
+   ============================================================ */
+@media (max-width: 768px) {
+
+  /* Bloqueia rolagem horizontal da página inteira no celular */
+  html, body {
+    overflow-x: hidden !important;
+    max-width: 100%;
+  }
+  .main-wrapper, .content-area, .tab-content {
+    max-width: 100% !important;
+    min-width: 0;
+  }
+  .content-area { overflow-x: hidden; }
+  canvas { max-width: 100% !important; }
+
+  /* Topbar / filtros */
+  .topbar { width: 100%; box-sizing: border-box; }
+  .topbar-filters, .topbar-filters select {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  /* Cockpit: hero de filtros (Por Mês / Por Período / datas / status) */
+  .painel-hero-top { width: 100%; }
+  .painel-hero-top > div { width: 100%; }
+
+  .painel-hero-top > div:last-child {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .painel-hero-top > div:last-child > div {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: stretch !important;
+    gap: 8px !important;
+    width: 100% !important;
+    min-width: 0;
+  }
+  .painel-hero-top > div:last-child > div > div {
+    width: 100% !important;
+    min-width: 0;
+  }
+
+  /* Botões "Por Mês / Por Período" dividem a linha em 2 colunas iguais */
+  #btn-filtro-mes, #btn-filtro-periodo {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  /* Select de mês e inputs de data ocupam 100% */
+  #painel-mes-select { width: 100% !important; }
+  #painel-periodo-custom {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    width: 100% !important;
+    gap: 6px !important;
+    align-items: center;
+  }
+  #painel-periodo-custom input[type="date"] {
+    flex: 1 1 120px;
+    min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+  #painel-status {
+    width: 100%;
+    display: flex;
+  }
+  #painel-status .badge { width: 100%; text-align: center; }
+
+  /* KPIs e grids do Cockpit não estouram */
+  .grid-kpis { min-width: 0; }
+  .grid-meio { min-width: 0; }
+  .kpi-card { min-width: 0; }
+
+  /* Valores grandes do Cockpit podem quebrar linha quando necessário */
+  .numero-grande, .kpi-value { white-space: normal !important; }
+
+  /* MoM: impacto e listas em 1 coluna */
+  #mom-impacto-resumo > div:first-child {
+    grid-template-columns: 1fr !important;
+    gap: 16px !important;
+  }
+  #mom-grid-listas {
+    grid-template-columns: 1fr !important;
+  }
+  #mom-grid-listas .ficha-lista-item,
+  #mom-impacto-resumo .ficha-lista-item {
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    align-items: flex-start;
+  }
+  #mom-grid-listas .ficha-lista-item .valor,
+  #mom-impacto-resumo .ficha-lista-item .valor {
+    white-space: nowrap;
+    margin-left: auto;
+  }
+  #mom-grid-listas .ficha-lista-item .nome {
+    word-break: break-word;
+  }
+
+  /* Títulos de card empilhados em Geo/MoM/Heatmap */
+  #tab-analise .card-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
   }
 }

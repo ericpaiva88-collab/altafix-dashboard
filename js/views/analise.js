@@ -1367,7 +1367,7 @@ function renderAnaliseGeo() {
 
   const tbody = document.getElementById('tbody-geo-tabela');
   if (tbody) {
-    const tabelaDados = listaCidades
+        const tabelaDados = listaCidades
       .filter(c => Math.abs(c.delta) > 0)
       .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 
@@ -1391,8 +1391,9 @@ function renderAnaliseGeo() {
         `;
       }).join('');
     }
+    }
   }
-}
+
 
 // ============================================================
 // 4. SUBTAB MAPA DE CALOR
