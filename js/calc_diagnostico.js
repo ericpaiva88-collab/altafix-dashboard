@@ -1,20 +1,24 @@
 // ============================================================
-// calc_diagnostico.js — MoM (Frente A: motor otimizado)
+// calc_diagnostico.js — MoM (Fonte: vendas_itens com fallback)
 // ============================================================
-// Regras preservadas da versão validada:
-// - Régua única de truncagem (01–diaRef) para totais, pedidos, listas e cidades
-// - Chave de cliente: cod:<codigo> (preferencial) / norm:<nomeNormalizado>
-// - Fallback de cidade: '' / '_' / 'SEM CIDADE' -> MARABÁ
-// - PISO_CLIENTE = 50 | PISO_CIDADE = 500
-// - Admin excluído do consolidado (paridade com calcFilial)
-// - Valores negativos (vAt<=0 && vAnt<=0) não entram em crescimento
-// - Migração p/ outro vendedor: só na visão de vendedor específico, dentro do corte
-// - semBase olha o mês anterior FECHADO (fatAntCompleto)
+// Regra de ouro:
+//  - Quando state.vendasItens tem dados, usamos como fonte da
+//    agregação por cliente/vendedor (tem vendedor_id em cada linha).
+//  - Caso contrário (carregamento inicial lite ou base legada),
+//    caímos para clientesImportacoes (comportamento anterior).
+//  - Totais (faturamento/pedidos) continuam vindo de lancamentos
+//    quando não há filtro de cidade, garantindo paridade com Cockpit.
+//  - Pedidos em filtro de cidade continuam vindo de
+//    clientesImportacoes (única tabela com num_compras).
+//  - Use USE_VENDAS_ITENS = false para reverter ao comportamento
+//    anterior sem reescrever o arquivo.
 // ============================================================
 
 import { state, ui } from './state.js';
 import { normalizarNomeCliente } from './utils.js';
 import { calcDiasUteisNoMes, calcDiasUteisDecorridos, filialNoEscopo } from './calc.js';
+
+const USE_VENDAS_ITENS = true;
 
 const PISO_CLIENTE = 50;
 const PISO_CIDADE = 500;
@@ -39,7 +43,7 @@ export function listarMesesComDados(vendedorId) {
 }
 
 // ------------------------------------------------------------
-// Helpers de data sem alocação (número de dia desde epoch)
+// Datas em "dias desde epoch" (sem alocação de Date)
 // ------------------------------------------------------------
 function isoToDay(s) {
   const y = +s.slice(0, 4);
@@ -60,6 +64,12 @@ function rangeDoMesDays(mesStr, diaMax) {
     fimDay: isoToDay(fimStr),
     ultimoDia
   };
+}
+
+function overlapDias(pIniDay, pFimDay, range) {
+  const ini = pIniDay > range.iniDay ? pIniDay : range.iniDay;
+  const fim = pFimDay < range.fimDay ? pFimDay : range.fimDay;
+  return fim - ini + 1;
 }
 
 function resolveCidadeKey(cidade) {
@@ -124,26 +134,15 @@ function buildContext() {
 }
 
 // ------------------------------------------------------------
-// Varredura única sobre clientesImportacoes
-// Calcula, num só passe:
-//   - mapAt / pedidosAt (mês ref, filtro do usuário)
-//   - mapAnt / pedidosAnt (mês ant, filtro do usuário)
-//   - mapGlobal (mês ref, sem filtro de vendedor/cidade) — só se needGlobal
+// Helper: pedidos (clientesImportacoes) — só usado no filtro de cidade
 // ------------------------------------------------------------
-function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal) {
-  const mapAt = {};
-  const mapAnt = {};
-  const mapGlobal = needGlobal ? {} : null;
-  let pedidosAt = 0;
-  let pedidosAnt = 0;
-
+function somarPedidosImportacoes(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx) {
+  let pedidosAt = 0, pedidosAnt = 0;
   const atRange = rangeDoMesDays(mesRefStr, diaRef);
   const antRange = rangeDoMesDays(mesAntStr, diaRef);
   const normCidade = cidadeFiltro ? normalizarNomeCliente(cidadeFiltro) : null;
-
   const ehTodosVendedores = !vendedorId || vendedorId === 'all';
   const dayCache = new Map();
-
   function dayOf(s) {
     let v = dayCache.get(s);
     if (v === undefined) { v = isoToDay(s); dayCache.set(s, v); }
@@ -151,10 +150,28 @@ function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro,
   }
 
   const ci = state.clientesImportacoes || [];
-
   for (let i = 0; i < ci.length; i++) {
     const r = ci[i];
     if (!r || !r.periodoIni) continue;
+    if (r.filialId && !filialNoEscopo(r.filialId, ui.escopoAtual)) continue;
+
+    if (!ehTodosVendedores) {
+      if (r.vendedor !== vendedorId) continue;
+    } else {
+      if (r.vendedor && ctx.adminIds.has(r.vendedor)) continue;
+      // mesmo critério do legado: null entra em "Todo o time"
+    }
+
+    if (cidadeFiltro) {
+      let cid = r.cidade;
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') {
+        const cod = ctx.resolveCodigo(r);
+        const c = cod ? ctx.clientesPorCodigo[cod] : null;
+        if (c && c.cidade) cid = c.cidade;
+      }
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = CIDADE_FALLBACK;
+      if (normalizarNomeCliente(cid) !== normCidade) continue;
+    }
 
     const pIni = r.periodoIni.slice(0, 10);
     const pFim = (r.periodoFim || r.periodoIni).slice(0, 10);
@@ -163,15 +180,60 @@ function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro,
     const totalDias = pFimDay - pIniDay + 1;
     if (totalDias <= 0) continue;
 
-    // Overlap com o mês atual e com o anterior (números de dia, sem Date)
-    const ovAtIni = pIniDay > atRange.iniDay ? pIniDay : atRange.iniDay;
-    const ovAtFim = pFimDay < atRange.fimDay ? pFimDay : atRange.fimDay;
-    const ovAt = ovAtFim - ovAtIni + 1;
+    const ovAt = overlapDias(pIniDay, pFimDay, atRange);
+    const ovAnt = overlapDias(pIniDay, pFimDay, antRange);
+    if (ovAt <= 0 && ovAnt <= 0) continue;
 
-    const ovAntIni = pIniDay > antRange.iniDay ? pIniDay : antRange.iniDay;
-    const ovAntFim = pFimDay < antRange.fimDay ? pFimDay : antRange.fimDay;
-    const ovAnt = ovAntFim - ovAntIni + 1;
+    const numComp = r.numCompras || 1;
+    if (ovAt > 0) {
+      const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
+      pedidosAt += totalDias === 1 ? numComp : Math.round(numComp * prop);
+    }
+    if (ovAnt > 0) {
+      const prop = totalDias === 1 ? 1 : (ovAnt / totalDias);
+      pedidosAnt += totalDias === 1 ? numComp : Math.round(numComp * prop);
+    }
+  }
+  return { pedidosAt, pedidosAnt };
+}
 
+// ------------------------------------------------------------
+// Agregação legada (clientesImportacoes)
+// ------------------------------------------------------------
+function agregarPeriodosLegado(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal) {
+  const mapAt = {};
+  const mapAnt = {};
+  const mapGlobal = needGlobal ? {} : null;
+  const vendedorPorClienteAt = needGlobal ? {} : null;
+  let pedidosAt = 0;
+  let pedidosAnt = 0;
+
+  const atRange = rangeDoMesDays(mesRefStr, diaRef);
+  const antRange = rangeDoMesDays(mesAntStr, diaRef);
+  const normCidade = cidadeFiltro ? normalizarNomeCliente(cidadeFiltro) : null;
+  const ehTodosVendedores = !vendedorId || vendedorId === 'all';
+  const dayCache = new Map();
+  function dayOf(s) {
+    let v = dayCache.get(s);
+    if (v === undefined) { v = isoToDay(s); dayCache.set(s, v); }
+    return v;
+  }
+
+  const ci = state.clientesImportacoes || [];
+  for (let i = 0; i < ci.length; i++) {
+    const r = ci[i];
+    if (!r || !r.periodoIni) continue;
+    if (r.filialId && !filialNoEscopo(r.filialId, ui.escopoAtual)) continue;
+
+    const pIni = r.periodoIni.slice(0, 10);
+    const pFim = (r.periodoFim || r.periodoIni).slice(0, 10);
+    const pIniDay = dayOf(pIni);
+    const pFimDay = dayOf(pFim);
+    const totalDias = pFimDay - pIniDay + 1;
+    if (totalDias <= 0) continue;
+
+    const ovAt = overlapDias(pIniDay, pFimDay, atRange);
+    const ovAnt = overlapDias(pIniDay, pFimDay, antRange);
     if (ovAt <= 0 && ovAnt <= 0) continue;
 
     const valorBase = r.valor || 0;
@@ -181,7 +243,7 @@ function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro,
     const k = cod ? 'cod:' + cod : 'norm:' + (r.clienteNorm || '');
     if (!k || k === 'norm:') continue;
 
-    // --- Caminho 1: mapa filtrado (at/ant) ---
+    // Filtro de vendedor/cidade para mapAt/mapAnt
     let passaFiltro = true;
     if (!ehTodosVendedores) {
       let vendId = r.vendedor;
@@ -208,31 +270,153 @@ function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro,
       if (ovAt > 0) {
         const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
         mapAt[k] = (mapAt[k] || 0) + valorBase * prop;
-        if (totalDias === 1) pedidosAt += numComp;
-        else pedidosAt += Math.round(numComp * prop);
+        pedidosAt += totalDias === 1 ? numComp : Math.round(numComp * prop);
       }
       if (ovAnt > 0) {
         const prop = totalDias === 1 ? 1 : (ovAnt / totalDias);
         mapAnt[k] = (mapAnt[k] || 0) + valorBase * prop;
-        if (totalDias === 1) pedidosAnt += numComp;
-        else pedidosAnt += Math.round(numComp * prop);
+        pedidosAnt += totalDias === 1 ? numComp : Math.round(numComp * prop);
       }
     }
 
-    // --- Caminho 2: mapa global (só mês atual, sem filtros, admin fora) ---
-    if (needGlobal && ovAt > 0) {
-      if (!(r.vendedor && ctx.adminIds.has(r.vendedor))) {
-        const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
-        mapGlobal[k] = (mapGlobal[k] || 0) + valorBase * prop;
-      }
+    // Global (para detecção de migração) — sem cidade, sem admin, sem null
+    if (needGlobal && ovAt > 0 && r.vendedor && !ctx.adminIds.has(r.vendedor)) {
+      const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
+      mapGlobal[k] = (mapGlobal[k] || 0) + valorBase * prop;
+      if (!vendedorPorClienteAt[k]) vendedorPorClienteAt[k] = r.vendedor;
     }
   }
 
   return {
     mapAt, mapAnt, mapGlobal,
+    vendedorPorClienteAt,
     pedidosAt, pedidosAnt,
     fonte: ci.length > 0 ? 'clientesImportacoes' : 'vendasItens'
   };
+}
+
+// ------------------------------------------------------------
+// Agregação nova (vendas_itens) — preserva vendedor em cada linha
+// ------------------------------------------------------------
+function agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal) {
+  const mapAt = {};
+  const mapAnt = {};
+  const mapGlobal = needGlobal ? {} : null;
+  const vendedorPorClienteAt = needGlobal ? {} : null;
+  let pedidosAt = 0;
+  let pedidosAnt = 0;
+
+  const atRange = rangeDoMesDays(mesRefStr, diaRef);
+  const antRange = rangeDoMesDays(mesAntStr, diaRef);
+  const normCidade = cidadeFiltro ? normalizarNomeCliente(cidadeFiltro) : null;
+  const ehTodosVendedores = !vendedorId || vendedorId === 'all';
+  const dayCache = new Map();
+  function dayOf(s) {
+    let v = dayCache.get(s);
+    if (v === undefined) { v = isoToDay(s); dayCache.set(s, v); }
+    return v;
+  }
+
+  const vi = state.vendasItens || [];
+  for (let i = 0; i < vi.length; i++) {
+    const r = vi[i];
+    if (!r || !r.periodoIni) continue;
+    if (r.filialId && !filialNoEscopo(r.filialId, ui.escopoAtual)) continue;
+
+    const pIni = r.periodoIni.slice(0, 10);
+    const pFim = (r.periodoFim || r.periodoIni).slice(0, 10);
+    const pIniDay = dayOf(pIni);
+    const pFimDay = dayOf(pFim);
+    const totalDias = pFimDay - pIniDay + 1;
+    if (totalDias <= 0) continue;
+
+    const ovAt = overlapDias(pIniDay, pFimDay, atRange);
+    const ovAnt = overlapDias(pIniDay, pFimDay, antRange);
+    if (ovAt <= 0 && ovAnt <= 0) continue;
+
+    const clienteNorm = r.clienteNorm || '';
+    if (!clienteNorm) continue;
+
+    let codigo = ctx.normToCodigo ? ctx.normToCodigo[clienteNorm] : null;
+    if (!codigo) {
+      const ci = ctx.ciPorNorm ? ctx.ciPorNorm[clienteNorm] : null;
+      if (ci && ci.codigo) codigo = String(ci.codigo);
+    }
+    const k = codigo ? 'cod:' + codigo : 'norm:' + clienteNorm;
+    if (!k || k === 'norm:') continue;
+
+    // Filtro de cidade (só para mapAt/mapAnt)
+    let passaCidade = true;
+    if (cidadeFiltro) {
+      let cid = null;
+      if (codigo && ctx.clientesPorCodigo[codigo] && ctx.clientesPorCodigo[codigo].cidade) {
+        cid = ctx.clientesPorCodigo[codigo].cidade;
+      }
+      if (!cid && ctx.clientesPorNorm[clienteNorm] && ctx.clientesPorNorm[clienteNorm].cidade) {
+        cid = ctx.clientesPorNorm[clienteNorm].cidade;
+      }
+      if (!cid && codigo && ctx.ciPorCodigo[codigo] && ctx.ciPorCodigo[codigo].cidade) {
+        cid = ctx.ciPorCodigo[codigo].cidade;
+      }
+      if (!cid && ctx.ciPorNorm[clienteNorm] && ctx.ciPorNorm[clienteNorm].cidade) {
+        cid = ctx.ciPorNorm[clienteNorm].cidade;
+      }
+      if (!cid || cid === '_' || normalizarNomeCliente(cid) === 'SEM CIDADE') cid = CIDADE_FALLBACK;
+      if (normalizarNomeCliente(cid) !== normCidade) passaCidade = false;
+    }
+
+    const valorBase = r.valor || 0;
+    const vendedor = r.vendedor || null;
+    const isAdmin = vendedor && ctx.adminIds.has(vendedor);
+
+    // Filtro de vendedor (paridade com lancamentos)
+    let passaVendedor = true;
+    if (!ehTodosVendedores) {
+      if (vendedor !== vendedorId) passaVendedor = false;
+    } else {
+      // "Todo o time": exclui admin; null entra (sinaliza vendas sem vendedor, mesma regra do legado)
+      if (isAdmin) passaVendedor = false;
+    }
+
+    if (passaVendedor && passaCidade) {
+      if (ovAt > 0) {
+        const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
+        mapAt[k] = (mapAt[k] || 0) + valorBase * prop;
+      }
+      if (ovAnt > 0) {
+        const prop = totalDias === 1 ? 1 : (ovAnt / totalDias);
+        mapAnt[k] = (mapAnt[k] || 0) + valorBase * prop;
+      }
+    }
+
+    // Global (só quando needGlobal; ignora cidade; exclui admin e null)
+    if (needGlobal && ovAt > 0 && vendedor && !isAdmin) {
+      const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
+      mapGlobal[k] = (mapGlobal[k] || 0) + valorBase * prop;
+      if (!vendedorPorClienteAt[k]) vendedorPorClienteAt[k] = vendedor;
+    }
+  }
+
+  // Pedidos só são necessários quando há filtro de cidade (sem cidade, vêm de lancamentos).
+  if (cidadeFiltro) {
+    const ped = somarPedidosImportacoes(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx);
+    pedidosAt = ped.pedidosAt;
+    pedidosAnt = ped.pedidosAnt;
+  }
+
+  return {
+    mapAt, mapAnt, mapGlobal,
+    vendedorPorClienteAt,
+    pedidosAt, pedidosAnt,
+    fonte: 'vendasItens'
+  };
+}
+
+function agregarPeriodos(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal) {
+  if (USE_VENDAS_ITENS && state.vendasItens && state.vendasItens.length > 0) {
+    return agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal);
+  }
+  return agregarPeriodosLegado(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx, needGlobal);
 }
 
 // ------------------------------------------------------------
@@ -311,7 +495,8 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
 
   const mapaAt = agr.mapAt;
   const mapaAnt = agr.mapAnt;
-  const globalAt = needGlobal ? (agr.mapGlobal || {}) : mapaAt; // reaproveita quando "Todo o time" sem cidade
+  const globalAt = needGlobal ? (agr.mapGlobal || {}) : mapaAt;
+  const vendedorPorClienteAt = agr.vendedorPorClienteAt || null;
 
   const lanc = somaLancamentosUnificado(vendedorId, mesRefStr, mesAntStr, diaRef, ctx.adminIds);
 
@@ -323,8 +508,8 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
   if (cidadeFiltro) {
     fatAt = Object.values(mapaAt).reduce((s, v) => s + v, 0);
     fatAnt = Object.values(mapaAnt).reduce((s, v) => s + v, 0);
-    pedidosAt = agr.pedidosAt;
-    pedidosAnt = agr.pedidosAnt;
+    pedidosAt = agr.pedidosAt || 0;
+    pedidosAnt = agr.pedidosAnt || 0;
     fatAtCompleto = fatAt;
     fatAntCompleto = fatAnt;
     pedidosAtCompleto = pedidosAt;
@@ -449,18 +634,24 @@ export function calcularDiagnosticoMoM(vendedorId, mesRefStr, cidadeFiltro) {
       if (vendedorId && vendedorId !== 'all') {
         const comprouGlobal = globalAt[k] || 0;
         if (comprouGlobal > 0) {
-          const codVal = k.startsWith('cod:') ? k.slice(4) : null;
-          const normVal = k.startsWith('norm:') ? k.slice(5) : null;
-          const ciOutro = (state.clientesImportacoes || []).find(x => {
-            const xCod = ctx.resolveCodigo(x);
-            const sameCliente = codVal ? xCod === codVal : (x.clienteNorm === normVal);
-            if (!sameCliente) return false;
-            if (!x.periodoIni || !x.periodoIni.startsWith(mesRefStr)) return false;
-            if (x.periodoIni.slice(0, 10) > dataCorte) return false;
-            return x.vendedor && x.vendedor !== vendedorId;
-          });
-          if (ciOutro) {
-            const vOutro = state.vendedores.find(x => x.id === ciOutro.vendedor);
+          let outroId = null;
+          if (vendedorPorClienteAt && vendedorPorClienteAt[k]) {
+            outroId = vendedorPorClienteAt[k];
+          } else {
+            const codVal = k.startsWith('cod:') ? k.slice(4) : null;
+            const normVal = k.startsWith('norm:') ? k.slice(5) : null;
+            const ciOutro = (state.clientesImportacoes || []).find(x => {
+              const xCod = ctx.resolveCodigo(x);
+              const sameCliente = codVal ? xCod === codVal : (x.clienteNorm === normVal);
+              if (!sameCliente) return false;
+              if (!x.periodoIni || !x.periodoIni.startsWith(mesRefStr)) return false;
+              if (x.periodoIni.slice(0, 10) > dataCorte) return false;
+              return x.vendedor && x.vendedor !== vendedorId;
+            });
+            if (ciOutro) outroId = ciOutro.vendedor;
+          }
+          if (outroId && outroId !== vendedorId) {
+            const vOutro = state.vendedores.find(x => x.id === outroId);
             reg.nome = `${reg.nome} (Migrou p/ ${vOutro ? vOutro.nome : 'Outro'})`;
           }
         }
