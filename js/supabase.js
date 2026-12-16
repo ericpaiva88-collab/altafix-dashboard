@@ -151,7 +151,7 @@ export async function sbCarregarTudo(lite = false) {
     promessas.push(['cidades',            sbFetchAll('cidades')]);
     promessas.push(['acoes_tratadas',     sbFetchAll('acoes_tratadas')]);
     promessas.push(['produtos_mes',       sbFetchAll('produtos_mes', { order: { column: 'mes', options: { ascending: false } } })]);
-    promessas.push(['vendas_itens',       sbFetchAll('vendas_itens', { order: { column: 'periodo_fim', options: { ascending: false } } })]);
+    promessas.push(['vendas_itens', sbFetchAll('vendas_itens_mom', { order: { column: 'periodo_fim', options: { ascending: false } } })]);
     promessas.push(['ligacoes_vendas',    sbFetchAll('ligacoes_vendas')]);
     promessas.push(['clientes_importacoes', sbFetchAll('clientes_importacoes', { order: { column: 'periodo_fim', options: { ascending: false } } })]);
   }
