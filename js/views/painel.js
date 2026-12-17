@@ -249,12 +249,16 @@ function renderGraficoMes(a, m, meta, vendedorId) {
   const valoresPorDia = {};
   const prefixo = a + '-' + String(m + 1).padStart(2, '0');
   state.lancamentos.forEach(l => {
-    if (l.data.indexOf(prefixo) !== 0) return;
-    if (vendedorId && l.vendedor !== vendedorId) return;
-    if (!filialNoEscopo(l.filialId, ui.escopoAtual)) return;
-    const dia = parseInt(l.data.slice(8, 10), 10);
-    valoresPorDia[dia] = (valoresPorDia[dia] || 0) + (l.valor || 0);
-  });
+  if (l.data.indexOf(prefixo) !== 0) return;
+  if (vendedorId && l.vendedor !== vendedorId) return;
+  if (!filialNoEscopo(l.filialId, ui.escopoAtual)) return;
+  if (!ui.incluirAdministrativos && !vendedorId) {
+    const v = state.vendedores.find(x => x.id === l.vendedor);
+    if (v && v.papel === 'administrativo') return;
+  }
+  const dia = parseInt(l.data.slice(8, 10), 10);
+  valoresPorDia[dia] = (valoresPorDia[dia] || 0) + (l.valor || 0);
+});
 
   let acumulado = 0, metaAcumulada = 0;
 
@@ -316,13 +320,17 @@ function renderGraficoPeriodo(dataIni, dataFim, vendedorId) {
   const f = new Date(dataFim + 'T12:00:00');
   
   const valoresPorDia = {};
-  state.lancamentos.forEach(l => {
-    if (l.data >= dataIni && l.data <= dataFim) {
-        if (vendedorId && l.vendedor !== vendedorId) return;
-        if (!filialNoEscopo(l.filialId, ui.escopoAtual)) return;
-        valoresPorDia[l.data] = (valoresPorDia[l.data] || 0) + (l.valor || 0);
-    }
-  });
+ state.lancamentos.forEach(l => {
+  if (l.data >= dataIni && l.data <= dataFim) {
+      if (vendedorId && l.vendedor !== vendedorId) return;
+      if (!filialNoEscopo(l.filialId, ui.escopoAtual)) return;
+      if (!ui.incluirAdministrativos && !vendedorId) {
+        const v = state.vendedores.find(x => x.id === l.vendedor);
+        if (v && v.papel === 'administrativo') return;
+      }
+      valoresPorDia[l.data] = (valoresPorDia[l.data] || 0) + (l.valor || 0);
+  }
+});
 
   while (d <= f) {
     const iso = isoDate(d);
@@ -367,7 +375,7 @@ export function renderSemana() {
 
   const ds = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB'];
 
-  let ativos = vendedoresNoEscopo(ui.escopoAtual).filter(v => v.ativo && v.papel !== 'administrativo');
+  let ativos = vendedoresNoEscopo(ui.escopoAtual).filter(v => v.ativo && (v.papel !== 'administrativo' || ui.incluirAdministrativos));
   if (ui.modoVendedor) ativos = ativos.filter(v => v.id === ui.modoVendedor);
 
   const lancamentosSemana = {};
@@ -468,7 +476,11 @@ function renderTabelaEquipeMes(a, m, f) {
   const tbody = document.getElementById('painel-equipe-container');
   if (!tbody) return;
 
-  let vendedores = f.dados ? f.dados.filter(d => d.vendedor.papel === 'vendedor') : [];
+ let vendedores = f.dados ? f.dados.filter(d => {
+  if (d.vendedor.papel === 'vendedor') return true;
+  if (ui.incluirAdministrativos && d.vendedor.papel === 'administrativo') return true;
+  return false;
+}) : [];
   vendedores.sort((x, y) => (y.pctMeta || 0) - (x.pctMeta || 0));
 
   if(vendedores.length === 0) {
@@ -515,7 +527,11 @@ function renderTabelaEquipePeriodo(dados, totalFat, du) {
   const tbody = document.getElementById('painel-equipe-container');
   if (!tbody) return;
 
-  let vendedores = dados.filter(d => d.vendedor.papel === 'vendedor' || d.vendedor.papel === 'diretor');
+  let vendedores = dados.filter(d => {
+  if (d.vendedor.papel === 'vendedor' || d.vendedor.papel === 'diretor') return true;
+  if (ui.incluirAdministrativos && d.vendedor.papel === 'administrativo') return true;
+  return false;
+});
   vendedores.sort((x, y) => y.faturado - x.faturado);
 
   if(vendedores.length === 0) {
@@ -572,7 +588,7 @@ function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
       clientesRisco.forEach(c => { alertas.push({ tipo: 'cliente', titulo: c.nome, desc: `${c.diasSemComprar} dias sem comprar. Valor: ${fmtBRL(c.valorMedioMensal)}/mês.`, peso: c.valorMedioMensal, clienteObj: c }); });
     } else {
       const dadosVendedores = fCalculada.dados || [];
-      dadosVendedores.filter(d => d.vendedor.papel === 'vendedor').forEach(d => {
+     dadosVendedores.filter(d => d.vendedor.papel === 'vendedor' || (ui.incluirAdministrativos && d.vendedor.papel === 'administrativo')).forEach(d => {
         const gap = d.meta * (calcDiasUteisDecorridos(a, m) / calcDiasUteisNoMes(a, m));
         if (d.faturado < gap && d.faturado > 0) {
           alertas.push({ tipo: 'vendedor', titulo: d.vendedor.nome + ' está abaixo do ritmo', desc: `${fmtBRL(gap - d.faturado)} atrás. Precisa de ${fmtBRL(d.metaDia)}/dia.`, peso: gap - d.faturado, vendedorId: d.vendedor.id });
@@ -624,6 +640,8 @@ function renderAtencaoAgora(a, m, vendedorFoco, fCalculada) {
 
 function obterTelefoneCliente(nomeCliente) {
   const norm = normalizarNomeCliente(nomeCliente);
+  const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === norm);
+  if (cli && cli.telefone) return cli.telefone;
   const ligs = state.ligacoes.filter(l => normalizarNomeCliente(l.empresa) === norm && l.telefone);
   if (ligs.length > 0) {
     ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));

@@ -51,6 +51,7 @@ export const state = {
 
 // ---------- Estado de UI (transitório, não persiste) ----------
 export const ui = {
+  incluirAdministrativos: false,
   semanaRef: new Date(),
   diaSemanaMobile: 1,
   escopoAtual: 'ALL',

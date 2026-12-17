@@ -58,12 +58,13 @@ function setupSubtabs() {
 // Helpers de escopo / cidades
 // ------------------------------------------------------------
 function vendedoresNoEscopoAnalise() {
-  return (state.vendedores || []).filter(v =>
-    v.papel !== 'administrativo' &&
-    (v.papel === 'vendedor' || v.papel === 'diretor') &&
-    filialNoEscopo(v.filialId, ui.escopoAtual) &&
-    (!ui.modoVendedor || v.id === ui.modoVendedor)
-  );
+  return (state.vendedores || []).filter(v => {
+    const papelOk = (v.papel === 'vendedor' || v.papel === 'diretor') ||
+                    (ui.incluirAdministrativos && v.papel === 'administrativo');
+    if (!papelOk) return false;
+    return filialNoEscopo(v.filialId, ui.escopoAtual) &&
+           (!ui.modoVendedor || v.id === ui.modoVendedor);
+  });
 }
 
 function cidadesNoEscopoAnalise() {
@@ -122,6 +123,10 @@ function renderAnaliseYoY() {
   const vendFiltro = (selVend?.value || (ui.modoVendedor ? (state.vendedores.find(v => v.id === ui.modoVendedor)?.nome || '').toUpperCase() : '')).toUpperCase();
   const anoAtual = new Date().getFullYear();
 
+  const adminIds = ui.incluirAdministrativos
+    ? new Set()
+    : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
+
   const dadosPorMes = MESES.map((nomeMes, idx) => {
     let f25 = 0, f26 = 0, p25 = 0, p26 = 0;
 
@@ -137,6 +142,7 @@ function renderAnaliseYoY() {
 
     const prefixo26 = anoAtual + '-' + String(idx + 1).padStart(2, '0');
     state.lancamentos.forEach(l => {
+      if (!ui.incluirAdministrativos && adminIds.has(l.vendedor)) return;
       if (l.data.indexOf(prefixo26) === 0 && filialNoEscopo(l.filialId, ui.escopoAtual)) {
         const matchVend = !vendFiltro || l.vendedor === state.vendedores.find(v => v.nome.toUpperCase() === vendFiltro)?.id;
         if (matchVend) {
@@ -234,10 +240,10 @@ function renderRankingComLeitura(dadosPorMes) {
 
   const vendedoresMap = {};
   (state.vendedores || []).forEach(v => {
-    if (v.papel === 'administrativo') return;
+    if (v.papel === 'administrativo' && !ui.incluirAdministrativos) return;
     if (!filialNoEscopo(v.filialId, ui.escopoAtual)) return;
     if (ui.modoVendedor && v.id !== ui.modoVendedor) return;
-    if (v.papel !== 'vendedor' && v.papel !== 'diretor') return;
+    if (v.papel !== 'vendedor' && v.papel !== 'diretor' && v.papel !== 'administrativo') return;
     vendedoresMap[v.nome.toUpperCase()] = { nome: v.nome, f25: 0, f26: 0, p25: 0, p26: 0 };
   });
 
@@ -372,7 +378,6 @@ function popularMesesMoM(vendedorId) {
 }
 
 function removerGradeEstaticaMoM() {
-  // Remove a grade antiga do index.html (fora de #mom-grid-listas)
   document.querySelectorAll('#mom-perdas, #mom-novos').forEach(el => {
     if (el.closest('#mom-grid-listas')) return;
     const card = el.closest('.card-painel');
@@ -390,7 +395,7 @@ const MOM_CACHE_MAX = 30;
 let renderTokenMoM = 0;
 
 function momCacheKey(vendedorId, mesRef, cidadeFiltro) {
-  return `${vendedorId || 'all'}|${mesRef || ''}|${cidadeFiltro || ''}|${ui.escopoAtual || 'ALL'}|${ui.modoVendedor || ''}`;
+  return `${vendedorId || 'all'}|${mesRef || ''}|${cidadeFiltro || ''}|${ui.escopoAtual || 'ALL'}|${ui.modoVendedor || ''}|adm=${ui.incluirAdministrativos ? '1' : '0'}`;
 }
 
 function invalidateMomCacheIfStateChanged() {
@@ -453,7 +458,6 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
 
   const token = ++renderTokenMoM;
 
-  // 1. Skeleton imediato
   kpiEl.innerHTML = renderSkeletonKpis();
   impactoEl.innerHTML = renderSkeletonImpacto();
 
@@ -474,7 +478,6 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
 
   const key = momCacheKey(vendedorId, mesRef, cidadeFiltro);
 
-  // 2. Cache hit → renderiza no próximo frame
   if (momCache.has(key)) {
     const cached = momCache.get(key);
     requestAnimationFrame(() => {
@@ -484,7 +487,6 @@ function renderPainelMoM(vendedorId, mesRef, cidadeFiltro) {
     return;
   }
 
-  // 3. Cache miss → calcula depois do paint do skeleton
   requestAnimationFrame(() => {
     if (renderTokenMoM !== token) return;
     let d;
@@ -714,7 +716,6 @@ function applyPainelMoM(d, ctx) {
   if (cidPerdasDiv) cidPerdasDiv.innerHTML = renderListaCidades(d.cidadesQueda, 'Nenhuma cidade em queda.', 'neg');
   if (cidNovosDiv) cidNovosDiv.innerHTML = renderListaCidades(d.cidadesCrescimento, 'Nenhuma cidade em crescimento.', 'pos');
 
-  // Chart em frame separado para não bloquear os números
   requestAnimationFrame(() => renderImpactoChart(d, sumCairam, sumCresceram));
 
   const btnRelatorio = document.getElementById('btn-relatorio-mom');
@@ -1099,7 +1100,6 @@ function getMesesRange(mesStr, tipo) {
     startMes = 1; endMes = 12;
   }
 
-  // Trunca no mês atual se o período ainda não terminou
   if (ano === hj.getFullYear()) {
     const mesAtual = hj.getMonth() + 1;
     if (endMes > mesAtual) endMes = mesAtual;
@@ -1137,7 +1137,6 @@ function renderAnaliseGeo() {
   const selCidade = document.getElementById('geo-cidade');
   if (!selMes || !selTipo) return;
 
-  // Popula meses
   if (selMes.options.length === 0) {
     let opts = '';
     const hj = new Date();
@@ -1150,7 +1149,6 @@ function renderAnaliseGeo() {
     selMes.innerHTML = opts;
   }
 
-  // Popula cidades (se existir select de cidade)
   if (selCidade) {
     const assinatura = 'esc=' + ui.escopoAtual + '|modo=' + (ui.modoVendedor || '');
     if (selCidade.options.length <= 1 || selCidade.dataset.assinatura !== assinatura) {
@@ -1179,6 +1177,10 @@ function renderAnaliseGeo() {
   const mesesAt = getMesesRange(mesRef, tipo);
   const mesesAnt = getMesesAnterior(mesRef, tipo);
 
+  const adminIdsGeo = ui.incluirAdministrativos
+    ? new Set()
+    : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
+
   const cidadesAt = {};
   const cidadesAnt = {};
   const clientesSetAt = {};
@@ -1196,6 +1198,7 @@ function renderAnaliseGeo() {
       if (!r.periodoIni) return;
       if (!filialNoEscopo(r.filialId, ui.escopoAtual)) return;
       if (ui.modoVendedor && r.vendedor !== ui.modoVendedor) return;
+      if (!ui.incluirAdministrativos && adminIdsGeo.has(r.vendedor)) return;
 
       const pIni = r.periodoIni.slice(0, 7);
 
@@ -1232,10 +1235,10 @@ function renderAnaliseGeo() {
       historicoCidades[ck].meses[pIni] = (historicoCidades[ck].meses[pIni] || 0) + valor;
     });
   } else {
-    // Fallback para state.cidades quando não há importações
     (state.cidades || []).forEach(c => {
       if (!c.mesKey) return;
       if (!filialNoEscopo(c.filialId, ui.escopoAtual)) return;
+      if (!ui.incluirAdministrativos && adminIdsGeo.has(c.vendedor)) return;
       const ckObj = resolveCidadeKey(c.nome);
       const ck = ckObj.key;
       if (cidadeFiltro && ck !== normalizarNomeCliente(cidadeFiltro)) return;
@@ -1268,7 +1271,6 @@ function renderAnaliseGeo() {
     };
   });
 
-  // Top 10 para o gráfico: ordena por max(atual, anterior) para não esconder cidade que zerou
   const arrayCidades = listaCidades
     .slice()
     .sort((a, b) => Math.max(b.valor, b.anterior) - Math.max(a.valor, a.anterior))
@@ -1316,7 +1318,6 @@ function renderAnaliseGeo() {
     });
   }
 
-  // Evolução Top 3 (por max atual/anterior)
   const top3 = arrayCidades.slice(0, 3);
   const labelsMeses = [];
   const datasetsLinhas = top3.map((c, i) => ({
@@ -1367,7 +1368,7 @@ function renderAnaliseGeo() {
 
   const tbody = document.getElementById('tbody-geo-tabela');
   if (tbody) {
-        const tabelaDados = listaCidades
+    const tabelaDados = listaCidades
       .filter(c => Math.abs(c.delta) > 0)
       .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta));
 
@@ -1391,9 +1392,8 @@ function renderAnaliseGeo() {
         `;
       }).join('');
     }
-    }
   }
-
+}
 
 // ============================================================
 // 4. SUBTAB MAPA DE CALOR
@@ -1421,7 +1421,7 @@ function renderAnaliseHeatmap() {
   const meses = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
 
   const vendedores = (state.vendedores || []).filter(v => {
-    if (v.papel === 'administrativo') return false;
+    if (v.papel === 'administrativo' && !ui.incluirAdministrativos) return false;
     if (!filialNoEscopo(v.filialId, ui.escopoAtual)) return false;
     if (ui.modoVendedor && v.id !== ui.modoVendedor) return false;
     if (v.ativo) return true;

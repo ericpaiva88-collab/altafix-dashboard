@@ -81,14 +81,16 @@ function resolveCidadeKey(cidade) {
 }
 
 // ------------------------------------------------------------
-// Contexto (memoizado por referência de array)
+// Contexto (memoizado por referência de array + toggle admin)
 // ------------------------------------------------------------
 function buildContext() {
+  const incluirAdm = !!ui.incluirAdministrativos;
   const cached = state._ctxCache;
   if (cached &&
       cached.clientesRef === state.clientes &&
       cached.impRef === state.clientesImportacoes &&
-      cached.vendRef === state.vendedores) {
+      cached.vendRef === state.vendedores &&
+      cached.incluirAdm === incluirAdm) {
     return cached.ctx;
   }
 
@@ -111,11 +113,13 @@ function buildContext() {
     if (c.codigo && c.nome) normToCodigo[normalizarNomeCliente(c.nome)] = String(c.codigo);
   });
 
-  const adminIds = new Set(
-    (state.vendedores || [])
-      .filter(v => v.papel === 'administrativo')
-      .map(v => v.id)
-  );
+  const adminIds = incluirAdm
+    ? new Set()
+    : new Set(
+        (state.vendedores || [])
+          .filter(v => v.papel === 'administrativo')
+          .map(v => v.id)
+      );
 
   function resolveCodigo(r) {
     if (r.codigo) return String(r.codigo);
@@ -128,6 +132,7 @@ function buildContext() {
     clientesRef: state.clientes,
     impRef: state.clientesImportacoes,
     vendRef: state.vendedores,
+    incluirAdm,
     ctx
   };
   return ctx;
@@ -159,7 +164,6 @@ function somarPedidosImportacoes(vendedorId, mesRefStr, mesAntStr, diaRef, cidad
       if (r.vendedor !== vendedorId) continue;
     } else {
       if (r.vendedor && ctx.adminIds.has(r.vendedor)) continue;
-      // mesmo critério do legado: null entra em "Todo o time"
     }
 
     if (cidadeFiltro) {
@@ -243,7 +247,6 @@ function agregarPeriodosLegado(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeF
     const k = cod ? 'cod:' + cod : 'norm:' + (r.clienteNorm || '');
     if (!k || k === 'norm:') continue;
 
-    // Filtro de vendedor/cidade para mapAt/mapAnt
     let passaFiltro = true;
     if (!ehTodosVendedores) {
       let vendId = r.vendedor;
@@ -279,7 +282,6 @@ function agregarPeriodosLegado(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeF
       }
     }
 
-    // Global (para detecção de migração) — sem cidade, sem admin, sem null
     if (needGlobal && ovAt > 0 && r.vendedor && !ctx.adminIds.has(r.vendedor)) {
       const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
       mapGlobal[k] = (mapGlobal[k] || 0) + valorBase * prop;
@@ -345,7 +347,6 @@ function agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, ci
     const k = codigo ? 'cod:' + codigo : 'norm:' + clienteNorm;
     if (!k || k === 'norm:') continue;
 
-    // Filtro de cidade (só para mapAt/mapAnt)
     let passaCidade = true;
     if (cidadeFiltro) {
       let cid = null;
@@ -369,12 +370,10 @@ function agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, ci
     const vendedor = r.vendedor || null;
     const isAdmin = vendedor && ctx.adminIds.has(vendedor);
 
-    // Filtro de vendedor (paridade com lancamentos)
     let passaVendedor = true;
     if (!ehTodosVendedores) {
       if (vendedor !== vendedorId) passaVendedor = false;
     } else {
-      // "Todo o time": exclui admin; null entra (sinaliza vendas sem vendedor, mesma regra do legado)
       if (isAdmin) passaVendedor = false;
     }
 
@@ -389,7 +388,6 @@ function agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, ci
       }
     }
 
-    // Global (só quando needGlobal; ignora cidade; exclui admin e null)
     if (needGlobal && ovAt > 0 && vendedor && !isAdmin) {
       const prop = totalDias === 1 ? 1 : (ovAt / totalDias);
       mapGlobal[k] = (mapGlobal[k] || 0) + valorBase * prop;
@@ -397,7 +395,6 @@ function agregarPeriodosVendasItens(vendedorId, mesRefStr, mesAntStr, diaRef, ci
     }
   }
 
-  // Pedidos só são necessários quando há filtro de cidade (sem cidade, vêm de lancamentos).
   if (cidadeFiltro) {
     const ped = somarPedidosImportacoes(vendedorId, mesRefStr, mesAntStr, diaRef, cidadeFiltro, ctx);
     pedidosAt = ped.pedidosAt;
@@ -459,7 +456,7 @@ function somaLancamentosUnificado(vendedorId, mesRefStr, mesAntStr, diaRef, admi
     if (ehAt) {
       fatAtComp += val; pedAtComp += ped;
       if (d <= dateCorteAt) { fatAt += val; pedAt += ped; }
-    } else { // ehAnt
+    } else {
       fatAntComp += val; pedAntComp += ped;
       if (d <= dateCorteAnt) { fatAnt += val; pedAnt += ped; }
     }

@@ -294,18 +294,23 @@ function renderModoFocoView() {
 }
 
 function obterTelefoneCliente(item) {
+  // 1) Cadastro é a fonte oficial (atualizado automaticamente pela ligação)
+  if (item.clienteObj && item.clienteObj.telefone) return item.clienteObj.telefone;
+  const norm = normalizarNomeCliente(item.cliente);
+  const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === norm);
+  if (cli && cli.telefone) return cli.telefone;
+
+  // 2) Fallback: ligação mais recente com telefone
   if (item.ligacaoId) {
     const lig = state.ligacoes.find(l => l.id === item.ligacaoId);
     if (lig && lig.telefone) return lig.telefone;
   }
-  
-  const norm = normalizarNomeCliente(item.cliente);
   const ligs = state.ligacoes.filter(l => normalizarNomeCliente(l.empresa) === norm && l.telefone);
   if (ligs.length > 0) {
     ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
     return ligs[0].telefone;
   }
-  
+
   return null;
 }
 

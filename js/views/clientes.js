@@ -2,7 +2,7 @@
 // views/clientes.js — CRM Visual (Visão Global do Gestor)
 // ============================================================
 
-import { state, ui, session } from '../state.js'; // SESSION ADICIONADA
+import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, diffDias, normalizarNomeCliente, abrirWhatsApp, isoDate, toast } from '../utils.js';
 import { clientesNoEscopo } from '../calc.js';
 import { imprimirHTML } from './painel.js';
@@ -214,7 +214,9 @@ export function renderClientes() {
 
     let btnZap = `<button class="btn btn-sm" style="background:${tel ? '#25D366' : '#e2e8f0'};color:${tel ? '#fff' : '#94a3b8'};border-color:${tel ? '#25D366' : '#cbd5e1'};" onclick="event.stopPropagation(); ${tel ? `window._abrirWhatsApp('${tel}', '${escapeHtml(c.nome)}', '${escapeHtml(nomeVendedorZap)}')` : `toast('⚠ Cliente sem telefone.')`}">💬</button>`;
     
-    let btnLigar = `<button class="btn btn-sm" style="background:var(--af-preto); color:#fff; border-color:var(--af-preto);" onclick="event.stopPropagation(); window._agendarCliente('${escapeHtml(c.nome)}', '${c.codigo || ''}', '${escapeHtml(c.cidade || '')}', '${c.uf || 'PA'}', '${tel || ''}', '${c.vendedor || ''}')">📞 Ligar</button>`;
+    let btnLigar = `<button class="btn btn-sm" style="background:var(--af-preto); color:#fff; border-color:var(--af-preto);" onclick="event.stopPropagation(); window._agendarCliente('${escapeHtml(c.nome)}', '${c.codigo || ''}', '${escapeHtml(c.cidade || '')}', '${c.uf || 'PA'}', '${tel || ''}', '${c.vendedor || ''}')">📞</button>`;
+
+    let btnVer = `<button class="btn btn-sm" title="Ver Cliente 360" style="background:#F1F5F9; color:#0F172A; border-color:#CBD5E1;" onclick="event.stopPropagation(); window._abrirCliente360 && window._abrirCliente360('${c.id}')">👁️</button>`;
 
     const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
     const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
@@ -230,6 +232,7 @@ export function renderClientes() {
         <td class="num">${varBadge}</td>
         <td style="text-align:center;">
           <div style="display:flex; gap:4px; justify-content:center;">
+            ${btnVer}
             ${btnZap}
             ${btnLigar}
           </div>
@@ -303,6 +306,10 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
 
 function obterTelefoneCliente(nomeCliente) {
   const norm = normalizarNomeCliente(nomeCliente);
+  // 1) Cadastro (fonte oficial)
+  const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === norm);
+  if (cli && cli.telefone) return cli.telefone;
+  // 2) Fallback: ligação mais recente com telefone
   const ligs = state.ligacoes.filter(l => normalizarNomeCliente(l.empresa) === norm && l.telefone);
   if (ligs.length > 0) {
     ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));

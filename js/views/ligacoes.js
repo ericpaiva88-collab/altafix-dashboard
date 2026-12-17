@@ -240,6 +240,22 @@ async function salvarLigacao(existente) {
     if (resultado.error) throw new Error(resultado.error.message);
 
     // =================================================================
+    // SOBRESCREVE O TELEFONE DO CADASTRO (só telefone; nunca nome/código)
+    // =================================================================
+    if (payload.telefone && payload.telefone.trim() !== '') {
+      const foneNovo = payload.telefone.trim();
+      const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === payload.cliente_norm);
+      if (cli && cli.telefone !== foneNovo) {
+        try {
+          await session.sb.from('clientes').update({ telefone: foneNovo }).eq('id', cli.id);
+          cli.telefone = foneNovo;
+        } catch (e) {
+          console.warn('[ligacoes] Falha ao sobrescrever telefone:', e);
+        }
+      }
+    }
+
+    // =================================================================
     // INTELIGÊNCIA DE VENDA: Baixa automática nas tarefas antigas
     // =================================================================
     if (payload.status === 'venda') {

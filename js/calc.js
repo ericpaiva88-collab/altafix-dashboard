@@ -186,16 +186,16 @@ export function calcFilial(a, m, escopoAtual) {
   
   const lancsFiltrados = lancamentosNoEscopo(escopoAtual);
 
-  const at = vendedoresNoEscopo(escopoAtual).filter(v => {
-    if (v.papel === 'administrativo') return false;
-    if (v.papel === 'diretor') {
-      return lancsFiltrados.some(l => l.vendedor === v.id && l.data.indexOf(prefix) === 0);
-    }
-    if (v.ativo) return true;
-    return lancsFiltrados.some(l => l.vendedor === v.id && l.data.indexOf(prefix) === 0);
-  });
+const at = vendedoresNoEscopo(escopoAtual).filter(v => {
+  if (v.papel === 'administrativo' && !ui.incluirAdministrativos) return false;
+  if (v.ativo) return true;
+  return lancsFiltrados.some(l => l.vendedor === v.id);
+});
 
-  const atAdmin = vendedoresNoEscopo(escopoAtual).filter(v => v.ativo && v.papel === 'administrativo');
+const atAdmin = ui.incluirAdministrativos
+  ? []
+  : vendedoresNoEscopo(escopoAtual).filter(v => v.ativo && v.papel === 'administrativo');
+
 
   const dados = at.map(v => calcVendedor(v, a, m, lancsFiltrados));
   const dadosAdmin = atAdmin.map(v => calcVendedor(v, a, m, lancsFiltrados));
@@ -205,7 +205,9 @@ export function calcFilial(a, m, escopoAtual) {
     .reduce((s, v) => s + (getMetaVendedor(v, a, m).meta || 0), 0);
 
   const ft = dados.reduce((s, d) => s + d.faturado, 0);
-  const ftComMeta = dados.filter(d => !d.vendedor.supervisor && d.meta > 0).reduce((s, d) => s + d.faturado, 0);
+  const ftComMeta = ui.incluirAdministrativos
+  ? ft
+  : dados.filter(d => !d.vendedor.supervisor && d.meta > 0).reduce((s, d) => s + d.faturado, 0);
   const pt = dados.reduce((s, d) => s + d.pedidos, 0);
   const tk = pt > 0 ? ft / pt : 0;
   const pm = mt > 0 ? (ftComMeta / mt) * 100 : 0;

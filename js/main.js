@@ -72,7 +72,8 @@ window._popularModoVendedor = popularModoVendedor;
 window._abrirWhatsApp = abrirWhatsApp;
 window._abrirModalLigacao = abrirModalLigacao;
 window._renderTudo = renderTudo;
-window._renderPainel = renderPainel; 
+window._renderPainel = renderPainel;
+window._renderAnalise = renderAnalise;
 
 function mostrarLogin() {
   const tela = document.getElementById('tela-login');
@@ -270,6 +271,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setupConfig();
       renderPainel();
       toast('✓ Pronto');
+      injetarToggleAdmin();
     }
 
     setTimeout(async () => {
@@ -287,3 +289,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     alert('Erro ao carregar a tela: ' + e.message);
   }
 });
+function injetarToggleAdmin() {
+  const html = `<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--af-t2);cursor:pointer;user-select:none;padding:4px 10px;white-space:nowrap;">
+    <input type="checkbox" style="cursor:pointer;accent-color:#0B0B0B;" data-toggle-admin>
+    <span>Incluir admins</span>
+  </label>`;
+
+  const alvos = [];
+  const btnMes = document.getElementById('btn-filtro-mes');
+  if (btnMes && btnMes.parentElement) alvos.push(btnMes.parentElement);
+
+  const selYoy = document.getElementById('analise-periodo');
+  if (selYoy && selYoy.parentElement) alvos.push(selYoy.parentElement);
+
+  const selMom = document.getElementById('mom-mes');
+  if (selMom && selMom.parentElement) alvos.push(selMom.parentElement);
+
+  alvos.forEach(el => {
+    if (el.querySelector('[data-toggle-admin]')) return;
+    el.insertAdjacentHTML('beforeend', html);
+  });
+
+  document.querySelectorAll('[data-toggle-admin]').forEach(cb => {
+    cb.checked = !!ui.incluirAdministrativos;
+    cb.onchange = () => {
+      ui.incluirAdministrativos = cb.checked;
+      document.querySelectorAll('[data-toggle-admin]').forEach(x => x.checked = cb.checked);
+      if (window._renderPainel) window._renderPainel();
+      if (window._renderAnalise) window._renderAnalise();
+    };
+  });
+}
