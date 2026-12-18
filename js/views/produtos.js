@@ -17,13 +17,12 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
 
 const PAGE_SIZE = 50;
 
-// Estado de UI da aba (filtros, chips, ordenação e página)
 const _ui = {
   mesRef: null,
   busca: '',
   grupo: '',
   fabricante: '',
-  quick: 'todos', // todos | curvaA | top50 | cresceu | caiu | parou | novo | concentrado | multicliente
+  quick: 'todos',
   sortCol: 'valor',
   sortDir: 'desc',
   page: 1
@@ -54,7 +53,6 @@ function dayNum(iso) {
   return Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
 }
 
-// Rateio proporcional dos dias do período dentro do mês (mesma lógica do MoM)
 function fatorNoMes(pIni, pFim, mIni, mFim) {
   if (!pIni) return 0;
   const pi = dayNum(pIni);
@@ -97,65 +95,219 @@ function garantirEstilosProdutos() {
   const style = document.createElement('style');
   style.id = 'produtos-styles';
   style.textContent = `
-    .prod-kpi-click { cursor:pointer; transition: transform .1s, box-shadow .1s; }
-    .prod-kpi-click:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.06); }
-    .prod-chip-row { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
-    .prod-chip { padding:5px 10px; border-radius:999px; border:1px solid #cbd5e1; background:#fff; font-size:12px; font-weight:600; color:#475569; cursor:pointer; white-space:nowrap; }
-    .prod-chip:hover { background:#f8fafc; }
-    .prod-chip.active { background:#0B0B0B; color:#fff; border-color:#0B0B0B; }
-    .prod-chip .cnt { opacity:.75; font-weight:400; margin-left:4px; }
-    .pmix-bar { display:flex; align-items:center; gap:8px; padding:5px 0; font-size:12px; cursor:pointer; border-radius:4px; }
-    .pmix-bar:hover { background:#f8fafc; }
-    .pmix-bar.active { background:#f1f5f9; }
-    .pmix-label { width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#334155; font-weight:500; }
-    .pmix-track { flex:1; height:8px; background:#f1f5f9; border-radius:4px; overflow:hidden; min-width:60px; }
-    .pmix-fill { height:100%; background:#0B0B0B; border-radius:4px; }
-    .pmix-pct { width:52px; text-align:right; font-weight:600; white-space:nowrap; }
-    .pmix-val { width:92px; text-align:right; color:#64748b; white-space:nowrap; }
-    .prod-alert-col { min-width:0; }
-    .prod-alert-item { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f1f5f9; font-size:12px; cursor:pointer; }
-    .prod-alert-item:hover { background:#f8fafc; }
-    .prod-alert-item:last-child { border-bottom:none; }
-    .prod-alert-item .nome { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#334155; }
-    .prod-alert-item .val { font-weight:600; white-space:nowrap; }
-    .prod-table-wrap { overflow-x:auto; }
-    .prod-table { width:100%; border-collapse:collapse; font-size:12px; }
-    .prod-table th { text-align:left; padding:10px 8px; background:#f8fafc; border-bottom:2px solid #e2e8f0; font-size:11px; color:#64748b; white-space:nowrap; cursor:pointer; user-select:none; }
-    .prod-table th.num, .prod-table td.num { text-align:right; white-space:nowrap; }
-    .prod-table td { padding:9px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle; }
-    .prod-table tbody tr { cursor:pointer; }
-    .prod-table tbody tr:hover { background:#f8fafc; }
-    .prod-desc { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .prod-sub { font-size:10px; color:#94a3b8; margin-top:2px; }
-    .prod-pag { display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-top:1px solid #f1f5f9; font-size:12px; color:#64748b; flex-wrap:wrap; gap:8px; }
-    .prod-pag-btns { display:flex; gap:6px; align-items:center; }
-    .p360-grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
-    .p360-card { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:14px; }
-    .p360-title { font-size:12px; font-weight:700; color:#334155; margin-bottom:10px; text-transform:uppercase; letter-spacing:.3px; }
-    .p360-kpi-row { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; margin-bottom:16px; }
-    .p360-kpi { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; }
-    .p360-kpi .lbl { font-size:10px; color:#64748b; text-transform:uppercase; font-weight:600; }
-    .p360-kpi .vl { font-size:16px; font-weight:700; color:#0F172A; margin-top:2px; white-space:nowrap; }
-    .p360-item { padding:8px 0; border-bottom:1px solid #e2e8f0; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
-    .p360-item:last-child { border-bottom:none; }
-    .p360-item .info { flex:1; min-width:0; }
-    .p360-item .nome { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:#1e293b; }
-    .p360-item .sub { font-size:10px; color:#94a3b8; margin-top:2px; }
-    .p360-item .val { font-weight:700; white-space:nowrap; color:#0F172A; }
-    .p360-actions { display:flex; gap:4px; margin-left:6px; flex-shrink:0; }
-    .p360-btn { border:1px solid #cbd5e1; background:#fff; border-radius:5px; padding:3px 6px; font-size:11px; cursor:pointer; line-height:1; }
-    .p360-btn:hover { background:#f1f5f9; }
-    .p360-evol-bar { display:flex; align-items:flex-end; gap:6px; height:120px; padding-top:8px; }
-    .p360-evol-col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:4px; min-width:0; }
-    .p360-evol-fill { width:100%; max-width:34px; background:#0B0B0B; border-radius:3px 3px 0 0; min-height:3px; }
-    .p360-evol-lbl { font-size:9px; color:#64748b; white-space:nowrap; }
-    .p360-evol-val { font-size:9px; font-weight:600; color:#334155; white-space:nowrap; }
-    .p360-vazio { padding:10px; color:#888; font-size:12px; text-align:center; }
-    @media (max-width: 900px) {
-      .p360-grid { grid-template-columns: 1fr; }
-      .p360-kpi-row { grid-template-columns: 1fr 1fr; }
-      .pmix-label { width:110px; }
-      .pmix-val { display:none; }
+    /* KPIs sem vazamento */
+    .prod-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 1250px) { .prod-kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 820px)  { .prod-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 520px)  { .prod-kpi-grid { grid-template-columns: 1fr; } }
+
+    .prod-kpi-card {
+      overflow: hidden;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      cursor: pointer;
+      transition: transform .1s, box-shadow .1s;
+    }
+    .prod-kpi-card:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.06); }
+    .prod-kpi-card .kpi-header { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .prod-kpi-card .kpi-value { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+    .prod-kpi-card .kpi-hint { font-size: 11px; line-height: 1.3; overflow: hidden; }
+
+    .prod-kpi-money .kpi-value {
+      font-size: clamp(17px, 1.5vw, 22px) !important;
+      line-height: 1.2 !important;
+      white-space: nowrap !important;
+      letter-spacing: -0.3px;
+    }
+    .prod-kpi-num .kpi-value {
+      font-size: clamp(20px, 1.7vw, 26px) !important;
+      line-height: 1.15 !important;
+      white-space: nowrap !important;
+    }
+    .prod-kpi-top .kpi-value {
+      font-size: 14px !important;
+      line-height: 1.3 !important;
+      white-space: normal !important;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      word-break: break-word;
+      min-height: 2.6em;
+    }
+
+    /* Chips de filtro */
+    .prod-chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+    .prod-chip {
+      padding: 5px 10px; border-radius: 999px; border: 1px solid #cbd5e1;
+      background: #fff; font-size: 12px; font-weight: 600; color: #475569;
+      cursor: pointer; white-space: nowrap;
+    }
+    .prod-chip:hover { background: #f8fafc; }
+    .prod-chip.active { background: #0B0B0B; color: #fff; border-color: #0B0B0B; }
+    .prod-chip .cnt { opacity: .75; font-weight: 400; margin-left: 4px; }
+
+    /* Mix clicável e com destaque real */
+    .prod-mix-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
+    @media (max-width: 900px) { .prod-mix-grid { grid-template-columns: 1fr; } }
+
+    .pmix-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .pmix-clear {
+      font-size: 11px; color: #dc2626; background: #fee2e2; border: 1px solid #fecaca;
+      padding: 2px 8px; border-radius: 999px; cursor: pointer; font-weight: 600;
+    }
+    .pmix-bar {
+      display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px;
+      cursor: pointer; border-radius: 6px; border: 1px solid transparent; transition: background .1s;
+    }
+    .pmix-bar:hover { background: #f1f5f9; }
+    .pmix-bar.active {
+      background: #0F172A; color: #fff; border-color: #0F172A;
+    }
+    .pmix-bar.active .pmix-label,
+    .pmix-bar.active .pmix-pct,
+    .pmix-bar.active .pmix-val { color: #fff !important; }
+    .pmix-bar.active .pmix-track { background: rgba(255,255,255,0.25); }
+    .pmix-bar.active .pmix-fill { background: #38bdf8; }
+
+    .pmix-label { width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; font-weight: 500; }
+    .pmix-track { flex: 1; height: 8px; background: #f1f5f9; border-radius: 4px; overflow: hidden; min-width: 50px; }
+    .pmix-fill { height: 100%; background: #0B0B0B; border-radius: 4px; }
+    .pmix-pct { width: 50px; text-align: right; font-weight: 600; white-space: nowrap; }
+    .pmix-val { width: 92px; text-align: right; color: #64748b; white-space: nowrap; }
+
+    /* Alertas */
+    .prod-alert-col { min-width: 0; }
+    .prod-alert-item {
+      display: flex; justify-content: space-between; gap: 8px; padding: 6px 4px;
+      border-bottom: 1px solid #f1f5f9; font-size: 12px; cursor: pointer; border-radius: 4px;
+    }
+    .prod-alert-item:hover { background: #f8fafc; }
+    .prod-alert-item:last-child { border-bottom: none; }
+    .prod-alert-item .nome { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }
+    .prod-alert-item .val { font-weight: 600; white-space: nowrap; }
+
+    /* Tabela */
+    .prod-table-wrap { overflow-x: auto; }
+    .prod-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .prod-table th {
+      text-align: left; padding: 10px 8px; background: #f8fafc;
+      border-bottom: 2px solid #e2e8f0; font-size: 11px; color: #64748b;
+      white-space: nowrap; cursor: pointer; user-select: none;
+    }
+    .prod-table th.num, .prod-table td.num { text-align: right; white-space: nowrap; }
+    .prod-table td { padding: 9px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
+    .prod-table tbody tr { cursor: pointer; }
+    .prod-table tbody tr:hover { background: #f8fafc; }
+    .prod-desc { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .prod-sub { font-size: 10px; color: #94a3b8; margin-top: 2px; }
+    .prod-pag { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid #f1f5f9; font-size: 12px; color: #64748b; flex-wrap: wrap; gap: 8px; }
+    .prod-pag-btns { display: flex; gap: 6px; align-items: center; }
+
+    /* Produto 360 — sem scroll horizontal e responsivo */
+    .p360-modal-content {
+      width: 95vw;
+      max-width: 980px;
+      height: 88vh;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .p360-header {
+      padding: 14px 20px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .p360-scroll {
+      padding: 16px 20px;
+      overflow-y: auto;
+      overflow-x: hidden;
+      flex: 1;
+      min-width: 0;
+    }
+    .p360-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+    .p360-card {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      padding: 14px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .p360-title { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 10px; text-transform: uppercase; letter-spacing: .3px; }
+    .p360-kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .p360-kpi {
+      background: #F8FAFC;
+      border: 1px solid #E2E8F0;
+      border-radius: 8px;
+      padding: 10px 12px;
+      min-width: 0;
+      overflow: hidden;
+    }
+    .p360-kpi .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .p360-kpi .vl { font-size: 15px; font-weight: 700; color: #0F172A; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .p360-item {
+      padding: 8px 0;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 12px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      align-items: center;
+      gap: 8px;
+    }
+    .p360-item:last-child { border-bottom: none; }
+    .p360-item .info { min-width: 0; overflow: hidden; }
+    .p360-item .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #1e293b; }
+    .p360-item .sub { font-size: 10px; color: #94a3b8; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .p360-item .val { font-weight: 700; white-space: nowrap; color: #0F172A; text-align: right; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+    .p360-actions { display: flex; gap: 4px; flex-shrink: 0; }
+    .p360-btn { border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; padding: 3px 6px; font-size: 11px; cursor: pointer; line-height: 1; }
+    .p360-btn:hover { background: #f1f5f9; }
+
+    .p360-evol-bar { display: flex; align-items: flex-end; gap: 6px; height: 120px; padding-top: 8px; overflow: hidden; }
+    .p360-evol-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
+    .p360-evol-fill { width: 100%; max-width: 34px; background: #0B0B0B; border-radius: 3px 3px 0 0; min-height: 3px; }
+    .p360-evol-lbl { font-size: 9px; color: #64748b; white-space: nowrap; }
+    .p360-evol-val { font-size: 9px; font-weight: 600; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .p360-vazio { padding: 10px; color: #888; font-size: 12px; text-align: center; }
+
+    @media (max-width: 760px) {
+      .p360-modal-content { width: 100vw; max-width: 100vw; height: 95vh; border-radius: 12px 12px 0 0; }
+      .p360-header { padding: 12px 14px; flex-direction: column; align-items: stretch; }
+      .p360-scroll { padding: 12px 14px; }
+      .p360-grid { grid-template-columns: 1fr; gap: 12px; }
+      .p360-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .p360-item {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
+      }
+      .p360-item .info { grid-column: 1; grid-row: 1; }
+      .p360-item .val { grid-column: 2; grid-row: 1; }
+      .p360-item .p360-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-end; }
+      .pmix-label { width: 120px; }
+      .pmix-val { display: none; }
     }
   `;
   document.head.appendChild(style);
@@ -179,7 +331,7 @@ function getContainer() {
 }
 
 // ------------------------------------------------------------
-// Carregamento otimizado
+// Carregamento
 // ------------------------------------------------------------
 async function getCountAtivos(force = false) {
   if (!force && state._produtosCountAtivos != null) return state._produtosCountAtivos;
@@ -218,7 +370,6 @@ async function getVendasMes(mesRef, force = false) {
   return state._produtosCacheVendas[mesRef];
 }
 
-// Busca metadados SÓ dos códigos vendidos (em lotes paralelos)
 async function getMetaProdutos(codigos, force = false) {
   if (force) state._produtosCacheMeta = {};
   if (!state._produtosCacheMeta) state._produtosCacheMeta = {};
@@ -235,7 +386,6 @@ async function getMetaProdutos(codigos, force = false) {
       .in('codigo_interno', lote);
     if (error) throw error;
     (data || []).forEach(p => { cache[p.codigo_interno] = p; });
-    // Marca ausentes como null para não consultar de novo
     lote.forEach(c => { if (!cache[c]) cache[c] = null; });
   }
 
@@ -265,7 +415,6 @@ export async function renderProdutos() {
       getCountAtivos()
     ]);
 
-    // Códigos vendidos nos dois meses para buscar metadados
     const codigos = new Set();
     vendasAt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
     vendasAnt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
@@ -379,7 +528,6 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
     });
   });
 
-  // Curva ABC comercial (só quem faturou no mês)
   const faturados = ranking.filter(p => p.valor > 0).sort((x, y) => y.valor - x.valor);
   const totalFat = faturados.reduce((s, p) => s + p.valor, 0);
   let acum = 0;
@@ -389,7 +537,6 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
     p.curva = acum <= 80 ? 'A' : (acum <= 95 ? 'B' : 'C');
   });
 
-  // Concentração em 1 cliente
   ranking.forEach(p => {
     if (p.valor < 300) return;
     const mapCli = valorPorCliente[p.codigo];
@@ -400,11 +547,9 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
     p.concentrado = (maxV / p.valor) >= 0.8;
   });
 
-  // Mix (sobre os faturados do mês)
   const mixGrupo = agruparMix(faturados, 'grupo');
   const mixFabricante = agruparMix(faturados, 'fabricante');
 
-  // Listas de alerta
   const cairam = ranking.filter(p => p.status === 'caiu').sort((a, b) => a.delta - b.delta).slice(0, 8);
   const pararam = ranking.filter(p => p.status === 'parou').sort((a, b) => a.valorAnt - b.valorAnt).slice(0, 8);
   const cresceram = ranking.filter(p => p.status === 'cresceu' || p.status === 'novo').sort((a, b) => b.delta - a.delta).slice(0, 8);
@@ -415,7 +560,6 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
   const curvaA = faturados.filter(p => p.curva === 'A');
   const topProduto = faturados[0] || null;
 
-  // Ordenação inicial
   ranking.sort((a, b) => b.valor - a.valor);
 
   return {
@@ -454,14 +598,14 @@ function agruparMix(lista, campo) {
 }
 
 // ------------------------------------------------------------
-// HTML principal
+// HTML
 // ------------------------------------------------------------
 function renderSkeleton() {
   return `
     <h1 style="font-size:22px; margin:0 0 4px;">Produtos</h1>
     <p style="color:#64748b; font-size:13px; margin:0 0 16px;">Análise comercial — base do relatório 331 + vendas 324.</p>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:20px;">
-      ${'<div class="kpi-card"><div class="skeleton skeleton-text" style="width:60%;height:11px;margin-bottom:14px;"></div><div class="skeleton" style="height:36px;width:75%;border-radius:4px;"></div></div>'.repeat(5)}
+    <div class="prod-kpi-grid">
+      ${'<div class="kpi-card"><div class="skeleton skeleton-text" style="width:60%;height:11px;margin-bottom:14px;"></div><div class="skeleton" style="height:32px;width:75%;border-radius:4px;"></div></div>'.repeat(5)}
     </div>
     <div class="card-painel"><div class="skeleton skeleton-box" style="height:240px;border-radius:6px;"></div></div>
   `;
@@ -502,53 +646,54 @@ function buildHTML(d, meses) {
       </div>
     </div>
 
-    <!-- KPIs CLICÁVEIS -->
-    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(195px,1fr)); gap:12px; margin-bottom:18px;">
-      <div class="kpi-card prod-kpi-click" data-kpi="todos" title="Clique para ver todos os produtos do mês">
+    <!-- KPIs clicáveis (sem estouro) -->
+    <div class="prod-kpi-grid">
+      <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os produtos do mês">
         <div class="kpi-header">FATURAMENTO NO MÊS</div>
-        <div class="kpi-value" style="white-space:nowrap;">${fmtBRL(k.faturamento)}</div>
+        <div class="kpi-value">${fmtBRL(k.faturamento)}</div>
         <div class="kpi-hint">${fmtNum(k.qtd, 0)} un. · ${mesLabel(d.mesRef)}</div>
       </div>
-      <div class="kpi-card prod-kpi-click" data-kpi="todos" title="Produtos com venda no mês">
+      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="todos" title="Produtos com venda no mês">
         <div class="kpi-header">VENDIDOS NO MÊS</div>
-        <div class="kpi-value">${k.produtosVendidos}</div>
-        <div class="kpi-hint">de ${fmtNum(k.totalAtivos, 0)} ativos no cadastro 331</div>
+        <div class="kpi-value">${fmtNum(k.produtosVendidos, 0)}</div>
+        <div class="kpi-hint">de ${fmtNum(k.totalAtivos, 0)} ativos no 331</div>
       </div>
-      <div class="kpi-card prod-kpi-click" data-kpi="top" title="Clique para abrir o Produto 360">
+      <div class="kpi-card prod-kpi-card prod-kpi-top" data-kpi="top" title="Clique para abrir o Produto 360">
         <div class="kpi-header">TOP PRODUTO</div>
-        <div class="kpi-value" style="font-size:15px; line-height:1.25;">${escapeHtml(topDesc.slice(0, 38))}${topDesc.length > 38 ? '…' : ''}</div>
+        <div class="kpi-value">${escapeHtml(topDesc)}</div>
         <div class="kpi-hint">${topVal} · ${topPct}</div>
       </div>
-      <div class="kpi-card prod-kpi-click" data-kpi="curvaA" title="Clique para filtrar a Curva A">
+      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="curvaA" title="Clique para filtrar a Curva A">
         <div class="kpi-header">CURVA A (80% DA RECEITA)</div>
-        <div class="kpi-value" style="color:var(--af-verde);">${k.curvaA.length}</div>
-        <div class="kpi-hint">${pctCurvaA}% do mix vendido · clique para filtrar</div>
+        <div class="kpi-value" style="color:var(--af-verde) !important;">${fmtNum(k.curvaA.length, 0)}</div>
+        <div class="kpi-hint">${pctCurvaA}% do mix vendido · clique p/ filtrar</div>
       </div>
-      <div class="kpi-card prod-kpi-click" data-kpi="parou" title="Clique para ver quem parou de vender">
+      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="parou" title="Clique para ver quem parou de vender">
         <div class="kpi-header">PARARAM DE VENDER</div>
-        <div class="kpi-value" style="color:var(--af-vermelho);">${k.produtosPararam}</div>
-        <div class="kpi-hint">Faturavam no mês anterior e zeraram</div>
+        <div class="kpi-value" style="color:var(--af-vermelho) !important;">${fmtNum(k.produtosPararam, 0)}</div>
+        <div class="kpi-hint">Faturavam antes e zeraram no mês</div>
       </div>
     </div>
 
-    <!-- MIX + ALERTAS (ANTES DA TABELA) -->
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;" class="prod-mix-grid">
-      <div class="card-painel" style="padding:14px 16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+    <!-- Mix por Grupo e Fabricante -->
+    <div class="prod-mix-grid">
+      <div class="card-painel" style="padding:14px 16px; min-width:0;">
+        <div class="pmix-head">
           <h3 style="font-size:14px; margin:0;">Mix por Grupo (Família)</h3>
-          <span style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
+          <span id="mix-grupo-status" style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
         </div>
         <div id="prod-mix-grupo">${renderMixHtml(d.mixGrupo, 'grupo')}</div>
       </div>
-      <div class="card-painel" style="padding:14px 16px;">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <div class="card-painel" style="padding:14px 16px; min-width:0;">
+        <div class="pmix-head">
           <h3 style="font-size:14px; margin:0;">Mix por Fabricante</h3>
-          <span style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
+          <span id="mix-fabricante-status" style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
         </div>
         <div id="prod-mix-fabricante">${renderMixHtml(d.mixFabricante, 'fabricante')}</div>
       </div>
     </div>
 
+    <!-- Alertas -->
     <div class="card-painel" style="padding:14px 16px; margin-bottom:18px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 style="font-size:14px; margin:0;">Alertas de Mix</h3>
@@ -562,8 +707,8 @@ function buildHTML(d, meses) {
       </div>
     </div>
 
-    <!-- RANKING COMERCIAL -->
-    <div class="card-painel">
+    <!-- Ranking -->
+    <div class="card-painel" id="prod-ranking-card">
       <div style="padding:14px 16px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h3 style="font-size:15px; margin:0;">Ranking Comercial de Produtos</h3>
         <span id="prod-count" style="font-size:12px; color:#64748b;"></span>
@@ -622,8 +767,11 @@ function renderMixHtml(arr, campo) {
     const w = (x.valor / max) * 100;
     const ativo = campo === 'grupo' ? (_ui.grupo === x.nome) : (_ui.fabricante === x.nome);
     return `
-      <div class="pmix-bar ${ativo ? 'active' : ''}" data-mix-campo="${campo}" data-mix-valor="${escapeHtml(x.nome)}" title="Clique para filtrar por ${escapeHtml(x.nome)}">
-        <div class="pmix-label">${escapeHtml(x.nome)}</div>
+      <div class="pmix-bar ${ativo ? 'active' : ''}"
+           data-mix-campo="${campo}"
+           data-mix-valor="${escapeHtml(x.nome)}"
+           title="Clique para filtrar por ${escapeHtml(x.nome)}">
+        <div class="pmix-label">${ativo ? '✓ ' : ''}${escapeHtml(x.nome)}</div>
         <div class="pmix-track"><div class="pmix-fill" style="width:${w}%"></div></div>
         <div class="pmix-pct">${x.pct.toFixed(1)}%</div>
         <div class="pmix-val">${fmtBRL(x.valor)}</div>
@@ -650,7 +798,7 @@ function renderAlertaCol(titulo, lista, cor, fmtValor) {
 }
 
 // ------------------------------------------------------------
-// Filtros, ordenação, chips e paginação
+// Filtros, chips, ordenação e paginação
 // ------------------------------------------------------------
 const CHIPS = [
   { id: 'todos', label: 'Todos' },
@@ -692,7 +840,6 @@ function getListaFiltrada() {
     lista = lista.slice().sort((a, b) => b.valor - a.valor).slice(0, 50);
   }
 
-  // Ordenação
   const col = _ui.sortCol || 'valor';
   const dir = _ui.sortDir === 'asc' ? 1 : -1;
   const statusPeso = { cresceu: 5, novo: 4, estavel: 3, caiu: 2, parou: 1 };
@@ -702,10 +849,8 @@ function getListaFiltrada() {
     let va = a[col], vb = b[col];
     if (col === 'curva') { va = curvaPeso[va] || 0; vb = curvaPeso[vb] || 0; }
     else if (col === 'status') { va = statusPeso[va] || 0; vb = statusPeso[vb] || 0; }
-    else if (col === 'descricao' || col === 'grupo' || col === 'fabricante' || col === 'codigo') {
-      va = String(va || '').toLowerCase();
-      vb = String(vb || '').toLowerCase();
-      return va.localeCompare(vb) * dir;
+    else if (['descricao', 'grupo', 'fabricante', 'codigo'].includes(col)) {
+      return String(va || '').toLowerCase().localeCompare(String(vb || '').toLowerCase()) * dir;
     } else {
       if (va == null) va = -Infinity;
       if (vb == null) vb = -Infinity;
@@ -755,11 +900,8 @@ function renderTabela() {
   const startIdx = (_ui.page - 1) * PAGE_SIZE;
   const pageRows = lista.slice(startIdx, startIdx + PAGE_SIZE);
 
-  // Contador e filtros ativos
   const countEl = document.getElementById('prod-count');
-  if (countEl) {
-    countEl.textContent = total === 1 ? '1 produto' : `${fmtNum(total, 0)} produtos`;
-  }
+  if (countEl) countEl.textContent = total === 1 ? '1 produto' : `${fmtNum(total, 0)} produtos`;
 
   const ativosEl = document.getElementById('prod-filtros-ativos');
   const limparBtn = document.getElementById('prod-limpar');
@@ -776,7 +918,6 @@ function renderTabela() {
     if (limparBtn) limparBtn.style.display = partes.length ? 'inline-block' : 'none';
   }
 
-  // Tabela
   const tbody = document.getElementById('prod-tbody');
   if (!tbody) return;
 
@@ -831,7 +972,6 @@ function renderTabela() {
     }).join('');
   }
 
-  // Paginação (topo e rodapé)
   const pagHtml = total === 0 ? '' : `
     <div>Mostrando <strong>${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)}</strong> de <strong>${fmtNum(total, 0)}</strong></div>
     <div class="prod-pag-btns">
@@ -855,10 +995,65 @@ function renderTabela() {
     });
   });
 
-  // Indicador de ordenação nos th
   document.querySelectorAll('.prod-table th[data-sort]').forEach(th => {
     const base = th.textContent.replace(/[▲▼]\s*$/, '').trim();
     th.textContent = base + (th.dataset.sort === _ui.sortCol ? (_ui.sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+  });
+
+  atualizarMixAtivo();
+}
+
+function atualizarMixAtivo() {
+  const container = getContainer();
+  // Atualiza visual das barras
+  container.querySelectorAll('[data-mix-campo]').forEach(el => {
+    const campo = el.dataset.mixCampo;
+    const valor = el.dataset.mixValor;
+    const ativo = campo === 'grupo' ? (_ui.grupo === valor) : (_ui.fabricante === valor);
+    el.classList.toggle('active', ativo);
+    const lbl = el.querySelector('.pmix-label');
+    if (lbl) {
+      const base = lbl.textContent.replace(/^✓\s*/, '');
+      lbl.textContent = ativo ? ('✓ ' + base) : base;
+    }
+  });
+
+  // Status + botão limpar nos cabeçalhos dos mixes
+  const stGrupo = document.getElementById('mix-grupo-status');
+  if (stGrupo) {
+    if (_ui.grupo) {
+      stGrupo.innerHTML = `<span style="color:#0F172A;font-weight:700;">Filtrado: ${escapeHtml(_ui.grupo)}</span>
+        <button class="pmix-clear" data-clear-mix="grupo" style="margin-left:6px;">limpar</button>`;
+    } else {
+      stGrupo.textContent = 'clique para filtrar';
+    }
+  }
+  const stFab = document.getElementById('mix-fabricante-status');
+  if (stFab) {
+    if (_ui.fabricante) {
+      stFab.innerHTML = `<span style="color:#0F172A;font-weight:700;">Filtrado: ${escapeHtml(_ui.fabricante)}</span>
+        <button class="pmix-clear" data-clear-mix="fabricante" style="margin-left:6px;">limpar</button>`;
+    } else {
+      stFab.textContent = 'clique para filtrar';
+    }
+  }
+
+  container.querySelectorAll('[data-clear-mix]').forEach(btn => {
+    btn.onclick = e => {
+      e.stopPropagation();
+      const campo = btn.dataset.clearMix;
+      if (campo === 'grupo') {
+        _ui.grupo = '';
+        const sel = document.getElementById('prod-filtro-grupo');
+        if (sel) sel.value = '';
+      } else {
+        _ui.fabricante = '';
+        const sel = document.getElementById('prod-filtro-fabricante');
+        if (sel) sel.value = '';
+      }
+      _ui.page = 1;
+      renderTabela();
+    };
   });
 }
 
@@ -897,7 +1092,6 @@ function bindEventos(container, dados, meses) {
       _ui.grupo = selGrupo.value;
       _ui.page = 1;
       renderTabela();
-      atualizarMixAtivo();
     };
   }
 
@@ -907,7 +1101,6 @@ function bindEventos(container, dados, meses) {
       _ui.fabricante = selFab.value;
       _ui.page = 1;
       renderTabela();
-      atualizarMixAtivo();
     };
   }
 
@@ -919,7 +1112,6 @@ function bindEventos(container, dados, meses) {
       if (selGrupo) selGrupo.value = '';
       if (selFab) selFab.value = '';
       renderTabela();
-      atualizarMixAtivo();
     };
   }
 
@@ -934,30 +1126,35 @@ function bindEventos(container, dados, meses) {
       _ui.quick = k === 'todos' ? 'todos' : k;
       _ui.page = 1;
       renderTabela();
-      const tabela = container.querySelector('.prod-table');
-      if (tabela) tabela.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const card = document.getElementById('prod-ranking-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
   });
 
-  // Barras do mix clicáveis
-  container.querySelectorAll('[data-mix-campo]').forEach(el => {
-    el.onclick = () => {
-      const campo = el.dataset.mixCampo;
-      const valor = el.dataset.mixValor;
-      if (campo === 'grupo') {
-        _ui.grupo = (_ui.grupo === valor) ? '' : valor;
-        if (selGrupo) selGrupo.value = _ui.grupo;
-      } else {
-        _ui.fabricante = (_ui.fabricante === valor) ? '' : valor;
-        if (selFab) selFab.value = _ui.fabricante;
-      }
-      _ui.page = 1;
-      renderTabela();
-      atualizarMixAtivo();
-    };
+  // Mix clicável (delegação — garante que funcione em qualquer re-render)
+  container.addEventListener('click', e => {
+    const bar = e.target.closest('[data-mix-campo]');
+    if (!bar) return;
+    const campo = bar.dataset.mixCampo;
+    const valor = bar.dataset.mixValor;
+    if (campo === 'grupo') {
+      _ui.grupo = (_ui.grupo === valor) ? '' : valor;
+      if (selGrupo) selGrupo.value = _ui.grupo;
+    } else {
+      _ui.fabricante = (_ui.fabricante === valor) ? '' : valor;
+      if (selFab) selFab.value = _ui.fabricante;
+    }
+    _ui.page = 1;
+    renderTabela();
+
+    // Feedback imediato: rola até o ranking para o gestor ver o resultado
+    const card = document.getElementById('prod-ranking-card');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const ativoAgora = (campo === 'grupo' ? _ui.grupo : _ui.fabricante);
+    if (ativoAgora) toast(`✓ Filtrado por ${campo === 'grupo' ? 'Grupo' : 'Fabricante'}: ${ativoAgora}`);
   });
 
-  // Alertas clicáveis → Produto 360
+  // Alertas → Produto 360
   container.querySelectorAll('[data-open-prod]').forEach(el => {
     el.onclick = () => {
       const cod = el.dataset.openProd;
@@ -966,7 +1163,7 @@ function bindEventos(container, dados, meses) {
     };
   });
 
-  // Clique na linha do ranking → Produto 360
+  // Linha da tabela → Produto 360
   const tbody = document.getElementById('prod-tbody');
   if (tbody) {
     tbody.addEventListener('click', e => {
@@ -977,7 +1174,7 @@ function bindEventos(container, dados, meses) {
     });
   }
 
-  // Clique nos cabeçalhos para ordenar
+  // Ordenação por clique no cabeçalho
   container.querySelectorAll('.prod-table th[data-sort]').forEach(th => {
     th.onclick = () => {
       const col = th.dataset.sort;
@@ -991,15 +1188,6 @@ function bindEventos(container, dados, meses) {
       renderTabela();
     };
   });
-
-  function atualizarMixAtivo() {
-    container.querySelectorAll('[data-mix-campo]').forEach(el => {
-      const campo = el.dataset.mixCampo;
-      const valor = el.dataset.mixValor;
-      const ativo = campo === 'grupo' ? (_ui.grupo === valor) : (_ui.fabricante === valor);
-      el.classList.toggle('active', ativo);
-    });
-  }
 }
 
 // ------------------------------------------------------------
@@ -1021,25 +1209,26 @@ async function abrirProduto360(produto, mesRef) {
     modal = document.createElement('div');
     modal.id = 'modal-produto-360';
     modal.className = 'modal';
-    modal.innerHTML = '<div class="modal-content" style="max-width:980px; padding:0; height:88vh; display:flex; flex-direction:column; overflow:hidden;"></div>';
+    modal.innerHTML = '<div class="modal-content p360-modal-content"></div>';
     document.body.appendChild(modal);
     modal.addEventListener('click', e => { if (e.target.id === 'modal-produto-360') modal.classList.remove('show'); });
   }
   const mc = modal.querySelector('.modal-content');
+  mc.className = 'modal-content p360-modal-content';
 
   mc.innerHTML = `
-    <div style="padding:14px 20px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
-      <div style="min-width:0;">
-        <h2 style="font-size:17px; margin:0;">${escapeHtml(produto.descricao)}</h2>
-        <p style="font-size:12px; margin:4px 0 0; color:#64748b;">
+    <div class="p360-header">
+      <div style="min-width:0; flex:1;">
+        <h2 style="font-size:17px; margin:0; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(produto.descricao)}</h2>
+        <p style="font-size:12px; margin:4px 0 0; color:#64748b; overflow:hidden; text-overflow:ellipsis;">
           Cód.: <strong>${escapeHtml(produto.codigo)}</strong>
           ${produto.codigoFabricante ? ` · Cód. Fab.: <strong>${escapeHtml(produto.codigoFabricante)}</strong>` : ''}
           · Grupo: ${escapeHtml(produto.grupo)} · Fabricante: ${escapeHtml(produto.fabricante)}
         </p>
       </div>
-      <button class="btn btn-sm" id="p360-fechar">Fechar</button>
+      <button class="btn btn-sm" id="p360-fechar" style="flex-shrink:0;">Fechar</button>
     </div>
-    <div style="padding:16px 20px; overflow-y:auto; flex:1;" id="p360-scroll">
+    <div class="p360-scroll" id="p360-scroll">
       <div id="p360-body"><div class="p360-vazio">Carregando dados do produto…</div></div>
     </div>
   `;
@@ -1061,7 +1250,7 @@ async function abrirProduto360(produto, mesRef) {
 
 async function carregarDadosProduto360(produto, mesRef) {
   const [ano, mes] = mesRef.split('-').map(Number);
-  const dIni = new Date(ano, mes - 6, 1); // últimos 6 meses para evolução
+  const dIni = new Date(ano, mes - 6, 1);
   const mesIni = dIni.getFullYear() + '-' + String(dIni.getMonth() + 1).padStart(2, '0') + '-01';
 
   const rowsRaw = await fetchAllPaginado(() =>
@@ -1095,7 +1284,6 @@ async function carregarDadosProduto360(produto, mesRef) {
     const mk = (pFim || pIni || '').slice(0, 7);
     if (!mk) return;
 
-    // Para evolução mensal, usa rateio pelo mês do periodo_fim
     const bounds = boundsDoMes(mk);
     const f = fatorNoMes(pIni, pFim, bounds.start, bounds.end);
     const val = (Number(v.valor) || 0) * f;
@@ -1115,7 +1303,6 @@ async function carregarDadosProduto360(produto, mesRef) {
     }
   });
 
-  // Evolução dos últimos 6 meses (inclui meses zerados entre o início e mesRef)
   const evolucao = [];
   for (let i = 5; i >= 0; i--) {
     const d = new Date(ano, mes - 1 - i, 1);
@@ -1148,7 +1335,6 @@ async function carregarDadosProduto360(produto, mesRef) {
     return diffDias(c.ultima, hoje) >= 60;
   });
 
-  // Cross-sell: clientes ativos (< 90 dias) que nunca compraram este produto
   const ativosCarteira = (state.clientes || []).filter(c => {
     if (!filialNoEscopo(c.filialId, ui.escopoAtual)) return false;
     if (ui.modoVendedor && c.vendedor !== ui.modoVendedor) return false;
@@ -1269,7 +1455,7 @@ function renderProduto360Body(d, produto) {
 
     <div class="p360-grid" style="margin-top:16px;">
       <div class="p360-card">
-        <div class="p360-title" style="color:#16a34a;">🎯 Oportunidade de cross-sell (ativos que nunca compraram)</div>
+        <div class="p360-title" style="color:#16a34a;">🎯 Oportunidade de cross-sell</div>
         ${renderLista(d.crossSell, 'Nenhum cliente ativo sem esse produto.', c => fmtBRL(c.valor) + '/mês', '#16a34a')}
       </div>
       <div class="p360-card">
@@ -1311,7 +1497,8 @@ function bindProduto360Eventos(bodyEl, dados) {
     if (act === 'zap') {
       if (!c.telefone) { toast('⚠ Cliente sem telefone cadastrado.'); return; }
       let nomeVend = '';
-      if (state.vendedorLogado && state.vendedorLogado.nome) nomeVend = state.vendedorLogado.nome;
+      if (session && session.vendedor && session.vendedor.nome) nomeVend = session.vendedor.nome;
+      else if (state.vendedorLogado && state.vendedorLogado.nome) nomeVend = state.vendedorLogado.nome;
       else if (ui.modoVendedor) {
         const v = (state.vendedores || []).find(x => x.id === ui.modoVendedor);
         if (v) nomeVend = v.nome;
