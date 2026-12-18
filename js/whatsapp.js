@@ -17,30 +17,32 @@ import { state, ui, session } from './state.js';
 import { diffDias, isoDate, abrirWhatsApp } from './utils.js';
 import { criarIndiceClientes, resolverClienteDaLigacao, compararLigacoesRecentePrimeiro } from './calc.js';
 
+// REGRA: só afirmar o que o sistema realmente sabe (houve contato antes, dias desde o último
+// pedido). Nunca presumir que o cliente pediu, pediu cotação, combinou ou recebeu algo.
 const TEMPLATES = {
   retorno: [
-    '{abertura} {apresentacao}.\n\nCombinamos de retomar nosso contato, então estou passando pra saber: você conseguiu avaliar o que conversamos? Se quiser, já te mando a posição atualizada e separo o pedido pra você.',
-    '{abertura} {apresentacao}.\n\nPassando pra retomar nossa conversa. Ficou alguma dúvida ou algum item que eu possa cotar pra você? É só me falar que eu resolvo rapidinho.'
+    '{abertura} {apresentacao}.\n\nEstou passando pra retomar nosso contato e saber como estão as coisas por aí. Está precisando de alguma peça no momento? Se estiver, me manda a lista que eu faço a cotação e te passo valores e prazo de entrega.',
+    '{abertura} {apresentacao}.\n\nPassando pra saber como vão as coisas e se posso te ajudar com algum item agora. É só me mandar o que precisa que eu faço a cotação rapidinho.'
   ],
   retornoAtrasado: [
-    '{abertura} {apresentacao}.\n\nFaz um tempinho que conversamos e não quis deixar você sem retorno. Ainda precisa daqueles itens ou surgiu algo novo? Me diz que eu te passo preço e disponibilidade na hora.',
-    '{abertura} {apresentacao}.\n\nVoltando aqui pra saber se você ainda precisa daquilo que conversamos. Se mudou alguma coisa, me avisa; se ainda faz sentido, eu atualizo os valores e fechamos.'
+    '{abertura} {apresentacao}.\n\nFaz um tempinho desde o nosso último contato e queria saber como estão as coisas por aí. Precisa de alguma peça no momento? Me manda a lista que eu faço a cotação e te respondo ainda hoje.',
+    '{abertura} {apresentacao}.\n\nPassando pra retomar nosso contato. Se estiver precisando de algum item, me passa o que é que eu te mando valores e disponibilidade.'
   ],
   recompra: [
-    '{abertura} {apresentacao}.\n\nVi que já está chegando a hora de repor o estoque por aí. Quer que eu monte seu pedido com os itens de sempre? Se tiver algo novo na lista, me manda que eu faço a cotação rapidinho.',
-    '{abertura} {apresentacao}.\n\nPassando pra saber como estão as coisas e se já está na hora de repor alguma coisa. Me passa o que você precisa que eu te mando valores e prazo de entrega.'
+    '{abertura} {apresentacao}.\n\nJá faz um tempo desde o seu último pedido e quis saber se está precisando repor alguma coisa. Se quiser, me manda a lista que eu monto o pedido e te passo valores e prazo.',
+    '{abertura} {apresentacao}.\n\nPassando pra saber como estão as coisas e se já é hora de repor alguma peça. Me diz o que precisa que eu faço a cotação rapidinho.'
   ],
   reativar: [
     '{abertura} {apresentacao}.\n\nFaz uns {dias} dias desde o seu último pedido e quis saber como estão as coisas por aí. Está precisando de algum item? Se me passar a lista, eu faço a cotação e te respondo ainda hoje.'
   ],
   sumido: [
-    '{abertura} {apresentacao}.\n\nFaz bastante tempo desde o seu último pedido ({dias} dias) e queria saber como você está. Se algo não saiu como esperado, me conta que eu resolvo; se foi só correria, me diz o que está precisando que eu te mando as condições.'
+    '{abertura} {apresentacao}.\n\nFaz bastante tempo desde o seu último pedido ({dias} dias) e queria saber como você está. Se tiver algo que eu possa melhorar no nosso atendimento, me conta; e se estiver precisando de alguma peça, me manda a lista que eu te passo as condições.'
   ],
   lento: [
     '{abertura} {apresentacao}.\n\nQuero retomar nossa parceria. Se você me disser o que mais usa hoje, eu te mando valores e disponibilidade ainda hoje.'
   ],
   posVenda: [
-    '{abertura} {apresentacao}.\n\nPassando pra confirmar se o seu pedido chegou certinho e se está tudo ok com os itens. Qualquer coisa que precisar, me chama por aqui.'
+    '{abertura} {apresentacao}.\n\nPassando pra saber se está tudo certo com o seu último pedido. Qualquer coisa que precisar, me chama por aqui.'
   ],
   generico: [
     '{abertura} {apresentacao}.\n\nPassando pra me colocar à disposição. Se estiver precisando de algum item, me manda a lista que eu faço a cotação pra você e informo o prazo de entrega.'
