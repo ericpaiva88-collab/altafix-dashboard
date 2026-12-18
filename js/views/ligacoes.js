@@ -4,7 +4,7 @@
 
 import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, isoDate, fmtDataBR, normalizarNomeCliente, toast } from '../utils.js';
-import { filialNoEscopo } from '../calc.js';
+import { filialNoEscopo, criarIndiceClientes, chaveClienteLigacao, compararLigacoesRecentePrimeiro } from '../calc.js';
 import { sbCarregarTudo, aplicarDadosDoBanco } from '../supabase.js';
 
 const STATUS = {
@@ -57,7 +57,20 @@ export function renderLigacoes() {
     return true;
   });
 
-  filtradas.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  filtradas.sort(compararLigacoesRecentePrimeiro);
+
+  // Retornos pendentes = clientes cuja ligação MAIS RECENTE ainda tem retorno marcado
+  // (antes contava todas as ligações antigas que tinham data de retorno).
+  const idxCli = criarIndiceClientes(state.clientes);
+  const ultimaPorCliente = {};
+  ligacoes.slice().sort(compararLigacoesRecentePrimeiro).forEach(l => {
+    const k = chaveClienteLigacao(l, idxCli);
+    if (!ultimaPorCliente[k]) ultimaPorCliente[k] = l;
+  });
+  const retornosPendentes = Object.values(ultimaPorCliente).filter(l =>
+    l.proximo && l.status !== 'venda' && l.status !== 'sem_interesse' &&
+    (!fVend || l.vendedor === fVend) && (!fCidade || l.cidade === fCidade)
+  ).length;
 
   const totalLig = filtradas.length;
   const vendas = filtradas.filter(l => l.status === 'venda');
@@ -80,7 +93,7 @@ export function renderLigacoes() {
     </div>
     <div class="kpi-card">
       <div class="kpi-header">RETORNOS PENDENTES</div>
-      <div class="kpi-value" style="color:var(--af-amarelo)">${filtradas.filter(l => l.proximo && l.status !== 'venda' && l.status !== 'sem_interesse').length}</div>
+      <div class="kpi-value" style="color:var(--af-amarelo)">${retornosPendentes}</div>
     </div>
   `;
 
@@ -256,6 +269,15 @@ async function salvarLigacao(existente) {
     }
 
     // =================================================================
+    // BAIXA DOS RETORNOS ANTIGOS: registrou uma ligação nova → os retornos
+    // pendentes anteriores do mesmo cliente deixam de valer (o novo é que manda)
+    // =================================================================
+    if (!existente) {
+      try { await baixarRetornosAnteriores(payload); }
+      catch (e) { console.warn('[ligacoes] Não foi possível baixar retornos antigos:', e); }
+    }
+
+    // =================================================================
     // INTELIGÊNCIA DE VENDA: Baixa automática nas tarefas antigas
     // =================================================================
     if (payload.status === 'venda') {
@@ -322,5 +344,26 @@ async function salvarLigacao(existente) {
     btn.disabled = false;
     btn.textContent = '✓ Salvar';
     toast('❌ ' + e.message, 3500);
+  }
+}
+
+// Zera o "próximo contato" das ligações antigas do mesmo cliente (mesma regra de
+// identificação da Agenda: código, nome com/sem número de documento, etc.)
+async function baixarRetornosAnteriores(nova) {
+  const idx = criarIndiceClientes(state.clientes);
+  const chaveNova = chaveClienteLigacao({ codigo: nova.codigo, empresa: nova.empresa }, idx);
+
+  const ids = (state.ligacoes || [])
+    .filter(l => l.id !== nova.id
+      && l.proximo
+      && l.status !== 'venda' && l.status !== 'sem_interesse'
+      && (l.data || '') <= nova.data
+      && chaveClienteLigacao(l, idx) === chaveNova)
+    .map(l => l.id);
+
+  for (let i = 0; i < ids.length; i += 100) {
+    const lote = ids.slice(i, i + 100);
+    const { error } = await session.sb.from('ligacoes').update({ proximo: null }).in('id', lote);
+    if (error) throw new Error(error.message);
   }
 }

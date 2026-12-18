@@ -141,7 +141,7 @@ export async function sbCarregarTudo(lite = false) {
   promessas.push(['lancamentos',        sbFetchAll('lancamentos', { order: { column: 'data', options: { ascending: false } } })]);
   promessas.push(['metas',              sbFetchAll('metas')]);
   promessas.push(['config',             sbFetchAll('config')]);
-  promessas.push(['ligacoes',           sbFetchAll('ligacoes')]);
+  promessas.push(['ligacoes',           sbFetchAll('ligacoes', { order: { column: 'id' } })]);
   promessas.push(['notas_1a1',          sbFetchAll('notas_1a1')]);
   promessas.push(['planos_acao',        sbFetchAll('planos_acao')]);
 

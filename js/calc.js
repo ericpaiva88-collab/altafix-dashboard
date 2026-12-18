@@ -395,3 +395,88 @@ export function derivarHistorico() {
   });
   state._historico = hist;
 }
+
+// ============================================================
+// Identidade de cliente nas ligações
+// Usada pela Agenda, pela aba Ligações e pela mensagem de WhatsApp,
+// para que TODAS enxerguem o mesmo cliente mesmo quando a ligação
+// antiga (migrada) não tem código e a nova tem (ou vice-versa).
+// ============================================================
+const RE_PREFIXO_NUM = /^[\d.\-\/]+\s+/;       // "54429715 NOME" / "27.101.855 NOME"
+const RE_SUFIXO_DOC  = /\s+[\d.\-\/]{11,}$/;   // "NOME 16349075234" (CPF/CNPJ no fim)
+
+export function limparNomeLigacao(nome) {
+  return String(nome || '').trim().replace(RE_PREFIXO_NUM, '').trim();
+}
+
+function variantesNome(nome) {
+  const cru = String(nome || '').trim();
+  const semPrefixo = cru.replace(RE_PREFIXO_NUM, '').trim();
+  const semDoc = semPrefixo.replace(RE_SUFIXO_DOC, '').trim();
+  return {
+    exato: normalizarNomeCliente(cru),
+    semPrefixo: normalizarNomeCliente(semPrefixo),
+    semDoc: normalizarNomeCliente(semDoc)
+  };
+}
+
+export function criarIndiceClientes(clientes) {
+  const idx = { porCodigo: new Map(), exato: new Map(), semPrefixo: new Map(), semDoc: new Map() };
+  // Nas variantes "aproximadas", nome repetido em 2 clientes vira null (ambíguo = não usa)
+  const addUnico = (map, k, c) => {
+    if (!k) return;
+    if (map.has(k) && map.get(k) !== c) map.set(k, null); else map.set(k, c);
+  };
+  (clientes || state.clientes || []).forEach(c => {
+    if (c.codigo) {
+      const k = String(c.codigo).trim();
+      if (!idx.porCodigo.has(k)) idx.porCodigo.set(k, c);
+    }
+    const v = variantesNome(c.nome);
+    if (v.exato && !idx.exato.has(v.exato)) idx.exato.set(v.exato, c); // primeiro vence (igual ao comportamento antigo)
+    addUnico(idx.semPrefixo, v.semPrefixo, c);
+    addUnico(idx.semDoc, v.semDoc, c);
+  });
+  return idx;
+}
+
+export function resolverClienteDaLigacao(l, idx) {
+  if (l.codigo) {
+    const c = idx.porCodigo.get(String(l.codigo).trim());
+    if (c) return c;
+  }
+  const v = variantesNome(l.empresa);
+  return idx.exato.get(v.exato)
+      || idx.exato.get(v.semPrefixo)
+      || idx.semPrefixo.get(v.semPrefixo)
+      || idx.semDoc.get(v.semDoc)
+      || null;
+}
+
+export function chaveCliente(c) {
+  return 'cli_' + (c.id || c.codigo || normalizarNomeCliente(c.nome));
+}
+
+export function chaveLigacaoSemCliente(l) {
+  if (l.codigo) return 'cod_' + String(l.codigo).trim();
+  return 'nome_' + variantesNome(l.empresa).semDoc;
+}
+
+export function chaveClienteLigacao(l, idx) {
+  const cli = resolverClienteDaLigacao(l, idx);
+  return cli ? chaveCliente(cli) : chaveLigacaoSemCliente(l);
+}
+
+// ids criados pelo app: lig_<timestamp base36 (8)><aleatório (4)> ou lig_auto_<timestamp base36 (8)>
+function tsDoIdLigacao(id) {
+  const m = /^lig_(?:auto_)?([0-9a-z]{8})/.exec(String(id || ''));
+  return m ? parseInt(m[1], 36) : 0;
+}
+
+// Mais recente primeiro. Empate no dia → desempata pelo momento em que foi criada
+// (antes o empate ficava na ordem do banco, que não é garantida).
+export function compararLigacoesRecentePrimeiro(a, b) {
+  const d = (b.data || '').localeCompare(a.data || '');
+  if (d !== 0) return d;
+  return tsDoIdLigacao(b.id) - tsDoIdLigacao(a.id);
+}

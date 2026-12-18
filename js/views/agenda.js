@@ -3,8 +3,9 @@
 // ============================================================
 
 import { state, ui, session } from '../state.js';
-import { fmtBRL, escapeHtml, isoDate, diffDias, normalizarNomeCliente, abrirWhatsApp, toast } from '../utils.js';
-import { filialNoEscopo } from '../calc.js';
+import { fmtBRL, escapeHtml, isoDate, diffDias, normalizarNomeCliente, toast } from '../utils.js';
+import { filialNoEscopo, criarIndiceClientes, resolverClienteDaLigacao, chaveCliente, chaveLigacaoSemCliente, limparNomeLigacao, compararLigacoesRecentePrimeiro } from '../calc.js';
+import { abrirWhatsAppCliente } from '../whatsapp.js';
 import { imprimirHTML } from './painel.js';
 
 let focoFila = [];
@@ -283,7 +284,7 @@ function renderModoFocoView() {
       btnWhats.style.display = 'block';
       btnWhats.style.opacity = '1';
       btnWhats.innerHTML = '💬 WhatsApp';
-      btnWhats.onclick = () => abrirWhatsApp(telefone, item.cliente, nomeVendedorZap);
+      btnWhats.onclick = () => abrirWhatsAppCliente(telefone, item.cliente, nomeVendedorZap);
     } else {
       btnWhats.style.display = 'block';
       btnWhats.style.opacity = '0.5';
@@ -324,12 +325,17 @@ function gerarFila(fBusca, fTipo, fVend) {
 
   let ligs = (state.ligacoes || []).filter(l => filialNoEscopo(l.filialId, ui.escopoAtual));
   
-  ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  const idx = criarIndiceClientes(state.clientes);
+  ligs.sort(compararLigacoesRecentePrimeiro);
 
   ligs.forEach(l => {
-    const chave = l.codigo ? 'cod_' + String(l.codigo).trim() : 'nome_' + normalizarNomeCliente(l.empresa || '');
+    // Descobre o cliente ANTES de deduplicar. Antes a chave era montada com o texto cru da
+    // ligação (código OU nome), então a ligação antiga (sem código / com número no nome) e a
+    // nova (com código) viravam "clientes" diferentes e a antiga continuava na lista.
+    const cli = resolverClienteDaLigacao(l, idx);
+    const chave = cli ? chaveCliente(cli) : chaveLigacaoSemCliente(l);
     if (vistos[chave]) return;
-    vistos[chave] = true; 
+    vistos[chave] = true;
 
     if (!l.proximo || l.status === 'venda' || l.status === 'sem_interesse') return;
     
@@ -337,16 +343,8 @@ function gerarFila(fBusca, fTipo, fVend) {
       const atrasado = l.proximo < hj;
       const v = state.vendedores.find(x => x.id === l.vendedor);
       
-      // CORREÇÃO: Limpa o nome da ligação (remove "54429715 " do começo) para achar o cliente real
-      let ncLimpo = l.empresa || '';
-      const mCli = ncLimpo.match(/^(\d+)\s+(.*)$/);
-      if (mCli) ncLimpo = mCli[2].trim();
-      
-      const cli = state.clientes.find(c => 
-        (l.codigo && c.codigo === l.codigo) || 
-        (normalizarNomeCliente(c.nome) === normalizarNomeCliente(ncLimpo))
-      );
-      
+      const ncLimpo = limparNomeLigacao(l.empresa);
+
       // TRAVA: Se achou o cliente e ele comprou depois do agendamento, ignora.
       if (cli && cli.ultimaCompra && cli.ultimaCompra >= l.proximo) {
           return;
@@ -377,7 +375,7 @@ function gerarFila(fBusca, fTipo, fVend) {
     if (!c.ultimaCompra || !c.numCompras || c.numCompras < 2) return;
     if (c.valorMedioMensal < 100) return; 
 
-    const chave = c.codigo ? 'cod_' + String(c.codigo).trim() : 'nome_' + normalizarNomeCliente(c.nome);
+    const chave = chaveCliente(c);
     if (vistos[chave]) return;
     vistos[chave] = true;
 
