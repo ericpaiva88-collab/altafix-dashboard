@@ -1,10 +1,13 @@
 // ============================================================
-// views/produtos.js — Produtos (Análise Comercial)
+// views/produtos.js — Produtos (Inteligência Comercial)
 // Fonte: produtos_cadastro (331) + vendas_itens_produto_cliente_mom (324)
 // ============================================================
 
 import { state, ui, session } from '../state.js';
-import { fmtBRL, fmtNum, escapeHtml, normalizarNomeCliente, isoDate, diffDias, toast } from '../utils.js';
+import {
+  fmtBRL, fmtNum, escapeHtml, normalizarNomeCliente,
+  isoDate, diffDias, toast, abrirWhatsApp
+} from '../utils.js';
 import { filialNoEscopo } from '../calc.js';
 import { listarMesesComDados } from '../calc_diagnostico.js';
 import { abrirModalImportacao331 } from './produtos_import.js';
@@ -12,13 +15,24 @@ import { abrirModalImportacao331 } from './produtos_import.js';
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
                'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
-let _ultimoContainerId = null;
+const PAGE_SIZE = 50;
+
+// Estado de UI da aba (filtros, chips, ordenação e página)
+const _ui = {
+  mesRef: null,
+  busca: '',
+  grupo: '',
+  fabricante: '',
+  quick: 'todos', // todos | curvaA | top50 | cresceu | caiu | parou | novo | concentrado | multicliente
+  sortCol: 'valor',
+  sortDir: 'desc',
+  page: 1
+};
+
 let _dadosAtuais = null;
-let _cadastroAtual = null;
-let _mesRefAtual = null;
 
 // ------------------------------------------------------------
-// Helper de paginação (Supabase corta em 1000 linhas por padrão)
+// Utilidades
 // ------------------------------------------------------------
 async function fetchAllPaginado(buildQuery) {
   const PAGE = 1000;
@@ -35,51 +49,23 @@ async function fetchAllPaginado(buildQuery) {
   return all;
 }
 
-// ------------------------------------------------------------
-// Helpers
-// ------------------------------------------------------------
-function garantirEstilosProdutos() {
-  if (document.getElementById('produtos-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'produtos-styles';
-  style.textContent = `
-    .pmix-bar { display:flex; align-items:center; gap:8px; padding:6px 0; font-size:12px; }
-    .pmix-label { width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#334155; }
-    .pmix-track { flex:1; height:8px; background:#f1f5f9; border-radius:4px; overflow:hidden; }
-    .pmix-fill { height:100%; background:#0B0B0B; }
-    .pmix-pct { width:60px; text-align:right; font-weight:600; }
-    .p360-grid { display:grid; grid-template-columns: 1fr 1fr; gap:20px; }
-    .p360-card { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:16px; }
-    .p360-title { font-size:13px; font-weight:700; margin-bottom:10px; }
-    .p360-item { padding:6px 0; border-bottom:1px solid #e2e8f0; font-size:12px; display:flex; justify-content:space-between; gap:8px; }
-    .p360-item:last-child { border-bottom:none; }
-    .p360-item .nome { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-    .p360-item .val { font-weight:600; white-space:nowrap; }
-    .p360-vazio { padding:8px; color:#888; font-size:12px; text-align:center; }
-    @media (max-width: 900px) {
-      .p360-grid { grid-template-columns: 1fr; }
-      .pmix-label { width:120px; }
-    }
-  `;
-  document.head.appendChild(style);
+function dayNum(iso) {
+  if (!iso || iso.length < 10) return 0;
+  return Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
 }
 
-function getContainer() {
-  const el = document.getElementById('tab-produtos')
-    || document.querySelector('[data-tab="produtos"]')
-    || document.getElementById('produtos')
-    || (() => {
-         const k = document.getElementById('produtos-kpis');
-         return k ? (k.closest('.tab-content') || k.parentElement) : null;
-       })();
-  if (el) { _ultimoContainerId = el.id; return el; }
-
-  const novo = document.createElement('div');
-  novo.id = 'tab-produtos';
-  novo.className = 'tab-content';
-  document.body.appendChild(novo);
-  _ultimoContainerId = novo.id;
-  return novo;
+// Rateio proporcional dos dias do período dentro do mês (mesma lógica do MoM)
+function fatorNoMes(pIni, pFim, mIni, mFim) {
+  if (!pIni) return 0;
+  const pi = dayNum(pIni);
+  const pf = dayNum(pFim || pIni);
+  const mi = dayNum(mIni);
+  const mf = dayNum(mFim);
+  const ini = pi > mi ? pi : mi;
+  const fim = pf < mf ? pf : mf;
+  if (fim < ini) return 0;
+  const total = Math.max(1, pf - pi + 1);
+  return (fim - ini + 1) / total;
 }
 
 function mesLabel(mesRef) {
@@ -94,33 +80,125 @@ function mesAnterior(mesRef) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 
-// ------------------------------------------------------------
-// Carregamento (com paginação e cache em state)
-// ------------------------------------------------------------
-async function getCadastro(forceReload = false) {
-  if (!forceReload && state._produtosCacheCadastro) return state._produtosCacheCadastro;
-
-  const data = await fetchAllPaginado(() =>
-    session.sb
-      .from('produtos_cadastro')
-      .select('codigo_interno, codigo_fabricante, descricao, unidade, fabricante, grupo, ativo')
-      .order('codigo_interno', { ascending: true })
-  );
-
-  state._produtosCacheCadastro = data || [];
-  return state._produtosCacheCadastro;
+function boundsDoMes(mesRef) {
+  const [a, m] = mesRef.split('-').map(Number);
+  const ultimoDia = new Date(a, m, 0).getDate();
+  return {
+    start: mesRef + '-01',
+    end: mesRef + '-' + String(ultimoDia).padStart(2, '0')
+  };
 }
 
-async function getVendasMes(mesRef, forceReload = false) {
-  if (!forceReload && state._produtosCacheVendas && state._produtosCacheVendas[mesRef]) {
+// ------------------------------------------------------------
+// CSS injetado (uma vez)
+// ------------------------------------------------------------
+function garantirEstilosProdutos() {
+  if (document.getElementById('produtos-styles')) return;
+  const style = document.createElement('style');
+  style.id = 'produtos-styles';
+  style.textContent = `
+    .prod-kpi-click { cursor:pointer; transition: transform .1s, box-shadow .1s; }
+    .prod-kpi-click:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.06); }
+    .prod-chip-row { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+    .prod-chip { padding:5px 10px; border-radius:999px; border:1px solid #cbd5e1; background:#fff; font-size:12px; font-weight:600; color:#475569; cursor:pointer; white-space:nowrap; }
+    .prod-chip:hover { background:#f8fafc; }
+    .prod-chip.active { background:#0B0B0B; color:#fff; border-color:#0B0B0B; }
+    .prod-chip .cnt { opacity:.75; font-weight:400; margin-left:4px; }
+    .pmix-bar { display:flex; align-items:center; gap:8px; padding:5px 0; font-size:12px; cursor:pointer; border-radius:4px; }
+    .pmix-bar:hover { background:#f8fafc; }
+    .pmix-bar.active { background:#f1f5f9; }
+    .pmix-label { width:170px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#334155; font-weight:500; }
+    .pmix-track { flex:1; height:8px; background:#f1f5f9; border-radius:4px; overflow:hidden; min-width:60px; }
+    .pmix-fill { height:100%; background:#0B0B0B; border-radius:4px; }
+    .pmix-pct { width:52px; text-align:right; font-weight:600; white-space:nowrap; }
+    .pmix-val { width:92px; text-align:right; color:#64748b; white-space:nowrap; }
+    .prod-alert-col { min-width:0; }
+    .prod-alert-item { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f1f5f9; font-size:12px; cursor:pointer; }
+    .prod-alert-item:hover { background:#f8fafc; }
+    .prod-alert-item:last-child { border-bottom:none; }
+    .prod-alert-item .nome { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#334155; }
+    .prod-alert-item .val { font-weight:600; white-space:nowrap; }
+    .prod-table-wrap { overflow-x:auto; }
+    .prod-table { width:100%; border-collapse:collapse; font-size:12px; }
+    .prod-table th { text-align:left; padding:10px 8px; background:#f8fafc; border-bottom:2px solid #e2e8f0; font-size:11px; color:#64748b; white-space:nowrap; cursor:pointer; user-select:none; }
+    .prod-table th.num, .prod-table td.num { text-align:right; white-space:nowrap; }
+    .prod-table td { padding:9px 8px; border-bottom:1px solid #f1f5f9; vertical-align:middle; }
+    .prod-table tbody tr { cursor:pointer; }
+    .prod-table tbody tr:hover { background:#f8fafc; }
+    .prod-desc { max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+    .prod-sub { font-size:10px; color:#94a3b8; margin-top:2px; }
+    .prod-pag { display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-top:1px solid #f1f5f9; font-size:12px; color:#64748b; flex-wrap:wrap; gap:8px; }
+    .prod-pag-btns { display:flex; gap:6px; align-items:center; }
+    .p360-grid { display:grid; grid-template-columns: 1fr 1fr; gap:16px; }
+    .p360-card { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:14px; }
+    .p360-title { font-size:12px; font-weight:700; color:#334155; margin-bottom:10px; text-transform:uppercase; letter-spacing:.3px; }
+    .p360-kpi-row { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; margin-bottom:16px; }
+    .p360-kpi { background:#F8FAFC; border:1px solid #E2E8F0; border-radius:8px; padding:10px 12px; }
+    .p360-kpi .lbl { font-size:10px; color:#64748b; text-transform:uppercase; font-weight:600; }
+    .p360-kpi .vl { font-size:16px; font-weight:700; color:#0F172A; margin-top:2px; white-space:nowrap; }
+    .p360-item { padding:8px 0; border-bottom:1px solid #e2e8f0; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .p360-item:last-child { border-bottom:none; }
+    .p360-item .info { flex:1; min-width:0; }
+    .p360-item .nome { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; color:#1e293b; }
+    .p360-item .sub { font-size:10px; color:#94a3b8; margin-top:2px; }
+    .p360-item .val { font-weight:700; white-space:nowrap; color:#0F172A; }
+    .p360-actions { display:flex; gap:4px; margin-left:6px; flex-shrink:0; }
+    .p360-btn { border:1px solid #cbd5e1; background:#fff; border-radius:5px; padding:3px 6px; font-size:11px; cursor:pointer; line-height:1; }
+    .p360-btn:hover { background:#f1f5f9; }
+    .p360-evol-bar { display:flex; align-items:flex-end; gap:6px; height:120px; padding-top:8px; }
+    .p360-evol-col { flex:1; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:4px; min-width:0; }
+    .p360-evol-fill { width:100%; max-width:34px; background:#0B0B0B; border-radius:3px 3px 0 0; min-height:3px; }
+    .p360-evol-lbl { font-size:9px; color:#64748b; white-space:nowrap; }
+    .p360-evol-val { font-size:9px; font-weight:600; color:#334155; white-space:nowrap; }
+    .p360-vazio { padding:10px; color:#888; font-size:12px; text-align:center; }
+    @media (max-width: 900px) {
+      .p360-grid { grid-template-columns: 1fr; }
+      .p360-kpi-row { grid-template-columns: 1fr 1fr; }
+      .pmix-label { width:110px; }
+      .pmix-val { display:none; }
+    }
+  `;
+  document.head.appendChild(style);
+}
+
+function getContainer() {
+  return document.getElementById('tab-produtos')
+    || document.querySelector('[data-tab="produtos"]')
+    || document.getElementById('produtos')
+    || (() => {
+         const k = document.getElementById('produtos-kpis');
+         return k ? (k.closest('.tab-content') || k.parentElement) : null;
+       })()
+    || (() => {
+         const d = document.createElement('div');
+         d.id = 'tab-produtos';
+         d.className = 'tab-content';
+         document.body.appendChild(d);
+         return d;
+       })();
+}
+
+// ------------------------------------------------------------
+// Carregamento otimizado
+// ------------------------------------------------------------
+async function getCountAtivos(force = false) {
+  if (!force && state._produtosCountAtivos != null) return state._produtosCountAtivos;
+  const { count, error } = await session.sb
+    .from('produtos_cadastro')
+    .select('codigo_interno', { count: 'exact', head: true })
+    .eq('ativo', true);
+  if (error) throw error;
+  state._produtosCountAtivos = count || 0;
+  return state._produtosCountAtivos;
+}
+
+async function getVendasMes(mesRef, force = false) {
+  if (!force && state._produtosCacheVendas && state._produtosCacheVendas[mesRef]) {
     return state._produtosCacheVendas[mesRef];
   }
   if (!state._produtosCacheVendas) state._produtosCacheVendas = {};
 
-  const start = mesRef + '-01';
-  const [a, m] = mesRef.split('-').map(Number);
-  const ultimoDia = new Date(a, m, 0).getDate();
-  const end = mesRef + '-' + String(ultimoDia).padStart(2, '0');
+  const { start, end } = boundsDoMes(mesRef);
 
   const data = await fetchAllPaginado(() =>
     session.sb
@@ -133,10 +211,35 @@ async function getVendasMes(mesRef, forceReload = false) {
       .order('produto_codigo', { ascending: true })
       .order('cliente_norm', { ascending: true })
       .order('vendedor_id', { ascending: true })
+      .order('filial_id', { ascending: true })
   );
 
   state._produtosCacheVendas[mesRef] = data || [];
   return state._produtosCacheVendas[mesRef];
+}
+
+// Busca metadados SÓ dos códigos vendidos (em lotes paralelos)
+async function getMetaProdutos(codigos, force = false) {
+  if (force) state._produtosCacheMeta = {};
+  if (!state._produtosCacheMeta) state._produtosCacheMeta = {};
+
+  const cache = state._produtosCacheMeta;
+  const faltando = [...new Set(codigos.filter(c => c && !cache[c]))];
+  const BATCH = 200;
+
+  for (let i = 0; i < faltando.length; i += BATCH) {
+    const lote = faltando.slice(i, i + BATCH);
+    const { data, error } = await session.sb
+      .from('produtos_cadastro')
+      .select('codigo_interno, codigo_fabricante, descricao, unidade, fabricante, grupo, ativo')
+      .in('codigo_interno', lote);
+    if (error) throw error;
+    (data || []).forEach(p => { cache[p.codigo_interno] = p; });
+    // Marca ausentes como null para não consultar de novo
+    lote.forEach(c => { if (!cache[c]) cache[c] = null; });
+  }
+
+  return cache;
 }
 
 // ------------------------------------------------------------
@@ -148,27 +251,32 @@ export async function renderProdutos() {
   container.innerHTML = renderSkeleton();
 
   try {
-    const cadastro = await getCadastro();
     const meses = listarMesesComDados(ui.modoVendedor || null);
-    const mesRef = state._produtosMesRef && meses.includes(state._produtosMesRef)
-      ? state._produtosMesRef
+    const mesRef = (_ui.mesRef && meses.includes(_ui.mesRef))
+      ? _ui.mesRef
       : (meses[0] || new Date().toISOString().slice(0, 7));
 
-    state._produtosMesRef = mesRef;
-    _mesRefAtual = mesRef;
-
+    _ui.mesRef = mesRef;
     const mesAnt = mesAnterior(mesRef);
-    const [vendasAt, vendasAnt] = await Promise.all([
+
+    const [vendasAt, vendasAnt, totalAtivos] = await Promise.all([
       getVendasMes(mesRef),
-      getVendasMes(mesAnt)
+      getVendasMes(mesAnt),
+      getCountAtivos()
     ]);
 
-    const dados = computeDados(cadastro, vendasAt, vendasAnt, mesRef, mesAnt);
-    _dadosAtuais = dados;
-    _cadastroAtual = cadastro;
+    // Códigos vendidos nos dois meses para buscar metadados
+    const codigos = new Set();
+    vendasAt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
+    vendasAnt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
+    const metaCache = await getMetaProdutos([...codigos]);
 
-    container.innerHTML = buildHTML(dados, cadastro, meses, mesRef);
-    bindEventos(container, dados, cadastro, mesRef, meses);
+    const dados = computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivos);
+    _dadosAtuais = dados;
+
+    container.innerHTML = buildHTML(dados, meses);
+    bindEventos(container, dados, meses);
+    renderTabela();
   } catch (err) {
     console.error('[Produtos]', err);
     container.innerHTML = renderErro(err);
@@ -180,218 +288,209 @@ window._renderProdutos = renderProdutos;
 // ------------------------------------------------------------
 // Cálculo
 // ------------------------------------------------------------
-function computeDados(cadastro, vendasAt, vendasAnt, mesRef, mesAnt) {
-  const cadastroMap = {};
-  cadastro.forEach(c => { cadastroMap[c.codigo_interno] = c; });
-
+function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivos) {
   const adminIds = ui.incluirAdministrativos
     ? new Set()
     : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
 
-  const filtrarVend = v => {
-    const vendId = v.vendedor_id || v.vendedorId;
+  const passaFiltro = v => {
+    if (!filialNoEscopo(v.filial_id, ui.escopoAtual)) return false;
+    const vendId = v.vendedor_id;
     if (ui.modoVendedor && vendId !== ui.modoVendedor) return false;
     if (!ui.incluirAdministrativos && vendId && adminIds.has(vendId)) return false;
     return true;
   };
-  const filtrarFilial = v => filialNoEscopo(v.filial_id || v.filialId, ui.escopoAtual);
 
-  const atF = vendasAt.filter(v => filtrarFilial(v) && filtrarVend(v));
-  const antF = vendasAnt.filter(v => filtrarFilial(v) && filtrarVend(v));
+  const boundsAt = boundsDoMes(mesRef);
+  const boundsAnt = boundsDoMes(mesAnt);
 
   const agAt = {};
   const agAnt = {};
-  const clientesPorProd = {};
-  const valorPorCliPorProd = {};
+  const clientesSet = {};
+  const valorPorCliente = {};
 
-  atF.forEach(v => {
-    const cod = v.produto_codigo || v.produtoCodigo;
-    if (!cod) return;
-    if (!agAt[cod]) agAt[cod] = { valor: 0, qtd: 0, descricao: v.produto_descricao || v.produtoDescricao || '' };
-    agAt[cod].valor += Number(v.valor) || 0;
-    agAt[cod].qtd += Number(v.qtd) || 0;
+  function agrega(linhas, bounds, alvo, ehAtual) {
+    linhas.forEach(v => {
+      if (!passaFiltro(v)) return;
+      const f = fatorNoMes(v.periodo_ini, v.periodo_fim, bounds.start, bounds.end);
+      if (f <= 0) return;
 
-    const cli = v.cliente_norm || v.clienteNorm;
-    if (cli) {
-      if (!clientesPorProd[cod]) clientesPorProd[cod] = new Set();
-      clientesPorProd[cod].add(cli);
-      if (!valorPorCliPorProd[cod]) valorPorCliPorProd[cod] = {};
-      valorPorCliPorProd[cod][cli] = (valorPorCliPorProd[cod][cli] || 0) + (Number(v.valor) || 0);
-    }
-  });
+      const cod = v.produto_codigo || '__SEM_CODIGO__';
+      const val = (Number(v.valor) || 0) * f;
+      const qtd = (Number(v.qtd) || 0) * f;
 
-  antF.forEach(v => {
-    const cod = v.produto_codigo || v.produtoCodigo;
-    if (!cod) return;
-    if (!agAnt[cod]) agAnt[cod] = { valor: 0, qtd: 0 };
-    agAnt[cod].valor += Number(v.valor) || 0;
-    agAnt[cod].qtd += Number(v.qtd) || 0;
-  });
+      if (!alvo[cod]) alvo[cod] = { valor: 0, qtd: 0, desc: v.produto_descricao || '' };
+      alvo[cod].valor += val;
+      alvo[cod].qtd += qtd;
+      if (!alvo[cod].desc && v.produto_descricao) alvo[cod].desc = v.produto_descricao;
 
-  const todos = new Set([...Object.keys(agAt), ...Object.keys(agAnt)]);
-  const ranking = [...todos].map(cod => {
-    const a = agAt[cod] || { valor: 0, qtd: 0, descricao: '' };
-    const b = agAnt[cod] || { valor: 0, qtd: 0 };
-    const cad = cadastroMap[cod] || {};
+      if (ehAtual) {
+        const cli = v.cliente_norm;
+        if (cli) {
+          if (!clientesSet[cod]) clientesSet[cod] = new Set();
+          clientesSet[cod].add(cli);
+          if (!valorPorCliente[cod]) valorPorCliente[cod] = {};
+          valorPorCliente[cod][cli] = (valorPorCliente[cod][cli] || 0) + val;
+        }
+      }
+    });
+  }
+
+  agrega(vendasAt, boundsAt, agAt, true);
+  agrega(vendasAnt, boundsAnt, agAnt, false);
+
+  const todosCodigos = new Set([...Object.keys(agAt), ...Object.keys(agAnt)]);
+  const ranking = [];
+
+  todosCodigos.forEach(cod => {
+    const a = agAt[cod] || { valor: 0, qtd: 0, desc: '' };
+    const b = agAnt[cod] || { valor: 0, qtd: 0, desc: '' };
+    const meta = cod === '__SEM_CODIGO__' ? null : metaCache[cod];
+
+    if (a.valor === 0 && b.valor === 0) return;
+
     const delta = a.valor - b.valor;
     const deltaPct = b.valor > 0 ? (delta / b.valor) * 100 : null;
 
     let status = 'estavel';
-    if (a.valor === 0 && b.valor > 0) status = 'parou';
-    else if (b.valor === 0 && a.valor > 0) status = 'novo';
+    if (a.valor <= 0 && b.valor > 0) status = 'parou';
+    else if (b.valor <= 0 && a.valor > 0) status = 'novo';
     else if (deltaPct != null && deltaPct >= 10) status = 'cresceu';
     else if (deltaPct != null && deltaPct <= -10) status = 'caiu';
 
-    return {
+    ranking.push({
       codigo: cod,
-      descricao: cad.descricao || a.descricao || '(sem descrição)',
-      grupo: cad.grupo || 'Sem grupo',
-      fabricante: cad.fabricante || 'Sem fabricante',
-      unidade: cad.unidade || '',
+      semCadastro: cod === '__SEM_CODIGO__' || !meta,
+      codigoFabricante: meta ? meta.codigo_fabricante : null,
+      descricao: meta ? meta.descricao : (a.desc || b.desc || '(Sem cadastro 331)'),
+      grupo: meta ? (meta.grupo || 'Sem grupo') : 'Sem cadastro 331',
+      fabricante: meta ? (meta.fabricante || 'Sem fabricante') : 'Sem cadastro 331',
+      unidade: meta ? meta.unidade : '',
       valor: a.valor,
       qtd: a.qtd,
       valorAnt: b.valor,
       delta,
       deltaPct,
-      numClientes: clientesPorProd[cod] ? clientesPorProd[cod].size : 0,
-      status
-    };
+      numClientes: clientesSet[cod] ? clientesSet[cod].size : 0,
+      status,
+      curva: '—',
+      pct: 0,
+      concentrado: false
+    });
   });
 
-  const totalFat = ranking.reduce((s, p) => s + p.valor, 0);
-  ranking.forEach(p => { p.pct = totalFat > 0 ? (p.valor / totalFat) * 100 : 0; });
-  ranking.sort((a, b) => b.valor - a.valor);
+  // Curva ABC comercial (só quem faturou no mês)
+  const faturados = ranking.filter(p => p.valor > 0).sort((x, y) => y.valor - x.valor);
+  const totalFat = faturados.reduce((s, p) => s + p.valor, 0);
   let acum = 0;
-  ranking.forEach(p => {
+  faturados.forEach(p => {
+    p.pct = totalFat > 0 ? (p.valor / totalFat) * 100 : 0;
     acum += p.pct;
     p.curva = acum <= 80 ? 'A' : (acum <= 95 ? 'B' : 'C');
   });
 
-  const mixGrupo = agruparMix(ranking, 'grupo');
-  const mixFabricante = agruparMix(ranking, 'fabricante');
-
-  const cairam = ranking.filter(p => p.status === 'caiu').slice(0, 10);
-  const pararam = ranking.filter(p => p.status === 'parou').slice(0, 10);
-  const cresceram = ranking.filter(p => p.status === 'cresceu').slice(0, 10);
-
-  const concentrados = ranking.filter(p => {
-    if (p.valor < 500) return false;
-    const mapCli = valorPorCliPorProd[p.codigo];
-    if (!mapCli) return false;
+  // Concentração em 1 cliente
+  ranking.forEach(p => {
+    if (p.valor < 300) return;
+    const mapCli = valorPorCliente[p.codigo];
+    if (!mapCli) return;
     const vals = Object.values(mapCli);
-    if (vals.length < 2) return true;
-    const maxVal = Math.max(...vals);
-    return (maxVal / p.valor) > 0.8;
-  }).slice(0, 10);
+    if (vals.length === 0) return;
+    const maxV = Math.max(...vals);
+    p.concentrado = (maxV / p.valor) >= 0.8;
+  });
 
-  const produtosAtivos = ranking.filter(p => p.valor > 0).length;
-  const produtosCadastradosAtivos = cadastro.filter(c => c.ativo !== false).length;
-  const produtosSemVenda = Math.max(0, produtosCadastradosAtivos - produtosAtivos);
-  const topProduto = ranking[0] || null;
-  const curvaA = ranking.filter(p => p.curva === 'A');
+  // Mix (sobre os faturados do mês)
+  const mixGrupo = agruparMix(faturados, 'grupo');
+  const mixFabricante = agruparMix(faturados, 'fabricante');
+
+  // Listas de alerta
+  const cairam = ranking.filter(p => p.status === 'caiu').sort((a, b) => a.delta - b.delta).slice(0, 8);
+  const pararam = ranking.filter(p => p.status === 'parou').sort((a, b) => a.valorAnt - b.valorAnt).slice(0, 8);
+  const cresceram = ranking.filter(p => p.status === 'cresceu' || p.status === 'novo').sort((a, b) => b.delta - a.delta).slice(0, 8);
+  const concentrados = ranking.filter(p => p.concentrado).sort((a, b) => b.valor - a.valor).slice(0, 8);
+
+  const produtosVendidos = faturados.length;
+  const produtosPararam = ranking.filter(p => p.status === 'parou').length;
+  const curvaA = faturados.filter(p => p.curva === 'A');
+  const topProduto = faturados[0] || null;
+
+  // Ordenação inicial
+  ranking.sort((a, b) => b.valor - a.valor);
 
   return {
-    mesRef, mesAnt,
+    mesRef, mesAnt, totalAtivos,
     kpis: {
-      totalProdutos: produtosCadastradosAtivos,
       faturamento: totalFat,
-      qtdVendida: ranking.reduce((s, p) => s + p.qtd, 0),
-      produtosAtivos,
-      produtosSemVenda,
+      qtd: faturados.reduce((s, p) => s + p.qtd, 0),
+      produtosVendidos,
+      produtosPararam,
+      totalAtivos,
       topProduto,
-      pctTopProduto: topProduto ? topProduto.pct : 0,
       curvaA
     },
     ranking,
     mixGrupo,
     mixFabricante,
-    alertas: { cairam, pararam, cresceram, concentrados },
-    cadastroVazio: cadastro.length === 0
+    alertas: { cairam, pararam, cresceram, concentrados }
   };
 }
 
-function agruparMix(ranking, campo) {
+function agruparMix(lista, campo) {
   const mapa = {};
-  ranking.forEach(p => {
+  lista.forEach(p => {
     if (p.valor <= 0) return;
     const k = p[campo] || 'Sem ' + campo;
-    if (!mapa[k]) mapa[k] = { nome: k, valor: 0, qtd: 0 };
+    if (!mapa[k]) mapa[k] = { nome: k, valor: 0, qtd: 0, itens: 0 };
     mapa[k].valor += p.valor;
     mapa[k].qtd += p.qtd;
+    mapa[k].itens++;
   });
   const arr = Object.values(mapa);
   const total = arr.reduce((s, x) => s + x.valor, 0);
   arr.forEach(x => { x.pct = total > 0 ? (x.valor / total) * 100 : 0; });
   arr.sort((a, b) => b.valor - a.valor);
-  return arr.slice(0, 12);
+  return arr.slice(0, 10);
 }
 
 // ------------------------------------------------------------
-// HTML
+// HTML principal
 // ------------------------------------------------------------
 function renderSkeleton() {
   return `
     <h1 style="font-size:22px; margin:0 0 4px;">Produtos</h1>
     <p style="color:#64748b; font-size:13px; margin:0 0 16px;">Análise comercial — base do relatório 331 + vendas 324.</p>
-    <div class="grid-kpis" style="margin-bottom:20px; display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px;">
-      ${'<div class="kpi-card"><div class="skeleton skeleton-text" style="width:60%;height:11px;margin-bottom:16px;"></div><div class="skeleton" style="height:38px;width:80%;border-radius:4px;"></div></div>'.repeat(4)}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:20px;">
+      ${'<div class="kpi-card"><div class="skeleton skeleton-text" style="width:60%;height:11px;margin-bottom:14px;"></div><div class="skeleton" style="height:36px;width:75%;border-radius:4px;"></div></div>'.repeat(5)}
     </div>
-    <div class="card-painel"><div class="skeleton skeleton-box" style="height:260px;border-radius:6px;"></div></div>
+    <div class="card-painel"><div class="skeleton skeleton-box" style="height:240px;border-radius:6px;"></div></div>
   `;
 }
 
 function renderErro(err) {
   const msg = err?.message || 'Erro desconhecido';
-  const dica = msg.toLowerCase().includes('relation') || msg.toLowerCase().includes('does not exist')
-    ? '<p style="font-size:13px; color:#64748b; margin-top:8px;">Se a tabela ou view não existe, rode o SQL do Bloco 1 no Supabase (SQL Editor).</p>'
-    : '';
   return `
     <h1 style="font-size:22px; margin:0 0 4px;">Produtos</h1>
     <div class="card-painel" style="padding:24px; margin-top:16px; text-align:center;">
       <div style="font-size:15px; font-weight:600; color:var(--af-vermelho); margin-bottom:8px;">Erro ao carregar Produtos</div>
       <div style="font-size:12px; color:#64748b;">${escapeHtml(msg)}</div>
-      ${dica}
     </div>
   `;
 }
 
-function renderMix(arr) {
-  if (!arr.length) return '<div class="p360-vazio">Sem dados.</div>';
-  const max = arr[0].valor || 1;
-  return arr.map(x => {
-    const w = (x.valor / max) * 100;
-    return `
-      <div class="pmix-bar">
-        <div class="pmix-label" title="${escapeHtml(x.nome)}">${escapeHtml(x.nome)}</div>
-        <div class="pmix-track"><div class="pmix-fill" style="width:${w}%"></div></div>
-        <div class="pmix-pct">${x.pct.toFixed(1)}%</div>
-        <div style="width:90px; text-align:right; color:#64748b;">${fmtBRL(x.valor)}</div>
-      </div>
-    `;
-  }).join('');
-}
-
-function buildHTML(d) {
-  const gruposSet = new Set();
-  const fabSet = new Set();
-  d.ranking.forEach(p => {
-    if (p.grupo) gruposSet.add(p.grupo);
-    if (p.fabricante) fabSet.add(p.fabricante);
-  });
-  const gruposOpts = [...gruposSet].sort().map(g => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join('');
-  const fabOpts = [...fabSet].sort().map(f => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
-
-  const meses = listarMesesComDados(ui.modoVendedor || null);
-  const mesOpts = meses.map(m => `<option value="${m}" ${m === d.mesRef ? 'selected' : ''}>${mesLabel(m)}</option>`).join('');
-
-  const bannerCadastro = d.cadastroVazio
-    ? `<div style="background:#FEF3C7; border-left:4px solid #F59E0B; padding:12px 16px; border-radius:6px; margin-bottom:16px; font-size:13px;">
-         ⚠ <strong>Base de produtos vazia.</strong> Clique em <strong>Importar 331</strong> para carregar o cadastro.
-       </div>` : '';
-
+function buildHTML(d, meses) {
   const k = d.kpis;
+  const mesOpts = meses.map(m =>
+    `<option value="${m}" ${m === d.mesRef ? 'selected' : ''}>${mesLabel(m)}</option>`
+  ).join('');
+
+  const topDesc = k.topProduto ? k.topProduto.descricao : '—';
+  const topVal = k.topProduto ? fmtBRL(k.topProduto.valor) : '—';
+  const topPct = k.topProduto ? k.topProduto.pct.toFixed(1) + '% do total' : '';
+  const pctCurvaA = k.produtosVendidos > 0 ? ((k.curvaA.length / k.produtosVendidos) * 100).toFixed(0) : 0;
+
   return `
-    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px; gap:12px; flex-wrap:wrap;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; gap:12px; flex-wrap:wrap;">
       <div>
         <h1 style="font-size:22px; margin:0;">Produtos</h1>
         <p style="color:#64748b; font-size:13px; margin:4px 0 0;">Análise comercial — base do relatório 331 + vendas 324.</p>
@@ -403,115 +502,147 @@ function buildHTML(d) {
       </div>
     </div>
 
-    ${bannerCadastro}
-
-    <div class="grid-kpis" style="display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:20px;">
-      <div class="kpi-card">
-        <div class="kpi-header">FATURAMENTO NO PERÍODO</div>
-        <div class="kpi-value">${fmtBRL(k.faturamento)}</div>
-        <div class="kpi-hint">${fmtNum(k.qtdVendida, 0)} unidades · ${mesLabel(d.mesRef)}</div>
+    <!-- KPIs CLICÁVEIS -->
+    <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(195px,1fr)); gap:12px; margin-bottom:18px;">
+      <div class="kpi-card prod-kpi-click" data-kpi="todos" title="Clique para ver todos os produtos do mês">
+        <div class="kpi-header">FATURAMENTO NO MÊS</div>
+        <div class="kpi-value" style="white-space:nowrap;">${fmtBRL(k.faturamento)}</div>
+        <div class="kpi-hint">${fmtNum(k.qtd, 0)} un. · ${mesLabel(d.mesRef)}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-header">PRODUTOS ATIVOS</div>
-        <div class="kpi-value">${k.produtosAtivos}</div>
-        <div class="kpi-hint">${k.produtosSemVenda} cadastrados sem venda no mês</div>
+      <div class="kpi-card prod-kpi-click" data-kpi="todos" title="Produtos com venda no mês">
+        <div class="kpi-header">VENDIDOS NO MÊS</div>
+        <div class="kpi-value">${k.produtosVendidos}</div>
+        <div class="kpi-hint">de ${fmtNum(k.totalAtivos, 0)} ativos no cadastro 331</div>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card prod-kpi-click" data-kpi="top" title="Clique para abrir o Produto 360">
         <div class="kpi-header">TOP PRODUTO</div>
-        <div class="kpi-value" style="font-size:15px;">${escapeHtml(k.topProduto ? k.topProduto.descricao.slice(0, 40) : '—')}</div>
-        <div class="kpi-hint">${k.topProduto ? fmtBRL(k.topProduto.valor) + ' · ' + k.pctTopProduto.toFixed(1) + '% do total' : '—'}</div>
+        <div class="kpi-value" style="font-size:15px; line-height:1.25;">${escapeHtml(topDesc.slice(0, 38))}${topDesc.length > 38 ? '…' : ''}</div>
+        <div class="kpi-hint">${topVal} · ${topPct}</div>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-header">CURVA A (COMERCIAL)</div>
+      <div class="kpi-card prod-kpi-click" data-kpi="curvaA" title="Clique para filtrar a Curva A">
+        <div class="kpi-header">CURVA A (80% DA RECEITA)</div>
         <div class="kpi-value" style="color:var(--af-verde);">${k.curvaA.length}</div>
-        <div class="kpi-hint">Produtos que somam 80% do faturamento</div>
+        <div class="kpi-hint">${pctCurvaA}% do mix vendido · clique para filtrar</div>
+      </div>
+      <div class="kpi-card prod-kpi-click" data-kpi="parou" title="Clique para ver quem parou de vender">
+        <div class="kpi-header">PARARAM DE VENDER</div>
+        <div class="kpi-value" style="color:var(--af-vermelho);">${k.produtosPararam}</div>
+        <div class="kpi-hint">Faturavam no mês anterior e zeraram</div>
       </div>
     </div>
 
-    <div class="card-painel" style="margin-bottom:20px;">
-      <div class="card-title-row" style="padding:16px 20px; border-bottom:1px solid #eee; display:flex; justify-content:space-between; align-items:center;">
-        <h3 style="margin:0;">Ranking Comercial de Produtos</h3>
-        <span id="prod-count" style="font-size:12px; color:#64748b;">${d.ranking.length} itens</span>
+    <!-- MIX + ALERTAS (ANTES DA TABELA) -->
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;" class="prod-mix-grid">
+      <div class="card-painel" style="padding:14px 16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <h3 style="font-size:14px; margin:0;">Mix por Grupo (Família)</h3>
+          <span style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
+        </div>
+        <div id="prod-mix-grupo">${renderMixHtml(d.mixGrupo, 'grupo')}</div>
       </div>
-      <div style="padding:12px 20px; display:flex; gap:8px; flex-wrap:wrap;">
-        <input id="prod-busca" placeholder="Buscar código ou descrição..." style="flex:1; min-width:200px; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-        <select id="prod-grupo" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-          <option value="">Todos os grupos</option>${gruposOpts}
-        </select>
-        <select id="prod-fabricante" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-          <option value="">Todos os fabricantes</option>${fabOpts}
-        </select>
-        <select id="prod-status" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
-          <option value="">Todos os status</option>
-          <option value="cresceu">Cresceram</option>
-          <option value="caiu">Cairam</option>
-          <option value="parou">Pararam</option>
-          <option value="novo">Novos</option>
-          <option value="estavel">Estáveis</option>
-        </select>
+      <div class="card-painel" style="padding:14px 16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <h3 style="font-size:14px; margin:0;">Mix por Fabricante</h3>
+          <span style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
+        </div>
+        <div id="prod-mix-fabricante">${renderMixHtml(d.mixFabricante, 'fabricante')}</div>
       </div>
-      <div style="overflow-x:auto;">
-        <table class="tabela-cockpit" style="width:100%;">
+    </div>
+
+    <div class="card-painel" style="padding:14px 16px; margin-bottom:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <h3 style="font-size:14px; margin:0;">Alertas de Mix</h3>
+        <span style="font-size:11px; color:#94a3b8;">clique em um produto para abrir o Produto 360</span>
+      </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px;">
+        ${renderAlertaCol('🔻 Cairam no mês', d.alertas.cairam, 'var(--af-vermelho)', p => fmtBRL(Math.abs(p.delta)))}
+        ${renderAlertaCol('⛔ Pararam de vender', d.alertas.pararam, 'var(--af-vermelho)', p => fmtBRL(p.valorAnt))}
+        ${renderAlertaCol('🚀 Cresceram', d.alertas.cresceram, 'var(--af-verde)', p => '+' + fmtBRL(p.delta))}
+        ${renderAlertaCol('⚠ Concentrados (1 cliente)', d.alertas.concentrados, 'var(--af-amarelo)', p => fmtBRL(p.valor))}
+      </div>
+    </div>
+
+    <!-- RANKING COMERCIAL -->
+    <div class="card-painel">
+      <div style="padding:14px 16px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <h3 style="font-size:15px; margin:0;">Ranking Comercial de Produtos</h3>
+        <span id="prod-count" style="font-size:12px; color:#64748b;"></span>
+      </div>
+
+      <div style="padding:12px 16px 8px;">
+        <div class="prod-chip-row" id="prod-chips"></div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <input id="prod-busca" placeholder="Buscar código, código do fabricante ou descrição..." value="${escapeHtml(_ui.busca)}" style="flex:1; min-width:200px; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+          <select id="prod-filtro-grupo" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; max-width:220px;">
+            <option value="">Todos os grupos</option>
+            ${[...new Set(d.ranking.map(p => p.grupo).filter(Boolean))].sort().map(g =>
+              `<option value="${escapeHtml(g)}" ${_ui.grupo === g ? 'selected' : ''}>${escapeHtml(g)}</option>`
+            ).join('')}
+          </select>
+          <select id="prod-filtro-fabricante" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; max-width:220px;">
+            <option value="">Todos os fabricantes</option>
+            ${[...new Set(d.ranking.map(p => p.fabricante).filter(Boolean))].sort().map(f =>
+              `<option value="${escapeHtml(f)}" ${_ui.fabricante === f ? 'selected' : ''}>${escapeHtml(f)}</option>`
+            ).join('')}
+          </select>
+          <button class="btn btn-sm" id="prod-limpar" title="Limpar filtros" style="display:none;">✕ Limpar filtros</button>
+        </div>
+        <div id="prod-filtros-ativos" style="font-size:11px; color:#64748b; margin-top:8px; min-height:16px;"></div>
+      </div>
+
+      <div class="prod-table-wrap">
+        <table class="prod-table">
           <thead>
             <tr>
-              <th>CURVA</th>
-              <th>CÓDIGO</th>
-              <th>DESCRIÇÃO</th>
-              <th>GRUPO</th>
-              <th>FABRICANTE</th>
-              <th class="num">QTD</th>
-              <th class="num">FATURAMENTO</th>
-              <th class="num">CLIENTES</th>
-              <th class="num">VARIAÇÃO</th>
-              <th>STATUS</th>
+              <th data-sort="curva" style="width:56px;">CURVA</th>
+              <th data-sort="codigo">CÓDIGO</th>
+              <th data-sort="descricao">DESCRIÇÃO</th>
+              <th data-sort="grupo">GRUPO</th>
+              <th data-sort="fabricante">FABRICANTE</th>
+              <th data-sort="qtd" class="num">QTD</th>
+              <th data-sort="valor" class="num">FATURAMENTO</th>
+              <th data-sort="numClientes" class="num">CLIENTES</th>
+              <th data-sort="deltaPct" class="num">VARIAÇÃO</th>
+              <th data-sort="status">STATUS</th>
             </tr>
           </thead>
           <tbody id="prod-tbody"></tbody>
         </table>
       </div>
-    </div>
-
-    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-bottom:20px;">
-      <div class="card-painel">
-        <div class="card-title-row" style="padding:16px 20px; border-bottom:1px solid #eee;">
-          <h3 style="margin:0;">Mix por Grupo (Família)</h3>
-        </div>
-        <div style="padding:12px 20px;">${renderMix(d.mixGrupo)}</div>
-      </div>
-      <div class="card-painel">
-        <div class="card-title-row" style="padding:16px 20px; border-bottom:1px solid #eee;">
-          <h3 style="margin:0;">Mix por Fabricante</h3>
-        </div>
-        <div style="padding:12px 20px;">${renderMix(d.mixFabricante)}</div>
-      </div>
-    </div>
-
-    <div class="card-painel">
-      <div class="card-title-row" style="padding:16px 20px; border-bottom:1px solid #eee;">
-        <h3 style="margin:0;">Alertas de Mix</h3>
-      </div>
-      <div style="padding:16px 20px; display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
-        ${renderAlerta('🔻 Cairam no mês', d.alertas.cairam, 'neg')}
-        ${renderAlerta('⛔ Pararam de vender', d.alertas.pararam, 'neg')}
-        ${renderAlerta('🚀 Cresceram', d.alertas.cresceram, 'pos')}
-        ${renderAlerta('⚠ Concentrados em 1 cliente', d.alertas.concentrados, 'warn')}
-      </div>
+      <div class="prod-pag" id="prod-pag-top"></div>
+      <div class="prod-pag" id="prod-pag-bottom" style="border-top:1px solid #f1f5f9;"></div>
     </div>
   `;
 }
 
-function renderAlerta(titulo, lista, tipo) {
-  const cor = tipo === 'neg' ? 'var(--af-vermelho)' : tipo === 'pos' ? 'var(--af-verde)' : 'var(--af-amarelo)';
+function renderMixHtml(arr, campo) {
+  if (!arr || arr.length === 0) return '<div class="p360-vazio">Sem dados no período.</div>';
+  const max = arr[0].valor || 1;
+  return arr.map(x => {
+    const w = (x.valor / max) * 100;
+    const ativo = campo === 'grupo' ? (_ui.grupo === x.nome) : (_ui.fabricante === x.nome);
+    return `
+      <div class="pmix-bar ${ativo ? 'active' : ''}" data-mix-campo="${campo}" data-mix-valor="${escapeHtml(x.nome)}" title="Clique para filtrar por ${escapeHtml(x.nome)}">
+        <div class="pmix-label">${escapeHtml(x.nome)}</div>
+        <div class="pmix-track"><div class="pmix-fill" style="width:${w}%"></div></div>
+        <div class="pmix-pct">${x.pct.toFixed(1)}%</div>
+        <div class="pmix-val">${fmtBRL(x.valor)}</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderAlertaCol(titulo, lista, cor, fmtValor) {
   if (!lista || lista.length === 0) {
-    return `<div><div style="font-size:13px; font-weight:700; color:${cor}; margin-bottom:8px;">${titulo}</div><div style="font-size:12px; color:#888; padding:8px;">Nada por aqui.</div></div>`;
+    return `<div class="prod-alert-col"><div style="font-size:12px; font-weight:700; color:${cor}; margin-bottom:6px;">${titulo}</div><div style="font-size:12px; color:#94a3b8; padding:4px;">Nada no período.</div></div>`;
   }
   return `
-    <div>
-      <div style="font-size:13px; font-weight:700; color:${cor}; margin-bottom:8px;">${titulo} <span style="font-weight:400; font-size:11px; color:#94a3b8;">(${lista.length})</span></div>
+    <div class="prod-alert-col">
+      <div style="font-size:12px; font-weight:700; color:${cor}; margin-bottom:6px;">${titulo} <span style="font-weight:400; color:#94a3b8;">(${lista.length})</span></div>
       ${lista.map(p => `
-        <div class="p360-item" style="cursor:pointer;" data-prod-alerta="${escapeHtml(p.codigo)}">
-          <div class="nome" title="${escapeHtml(p.descricao)}">${escapeHtml(p.descricao.slice(0, 45))}</div>
-          <div class="val" style="color:${cor};">${fmtBRL(Math.abs(p.delta))}</div>
+        <div class="prod-alert-item" data-open-prod="${escapeHtml(p.codigo)}">
+          <div class="nome" title="${escapeHtml(p.descricao)}">${escapeHtml(p.descricao)}</div>
+          <div class="val" style="color:${cor};">${fmtValor(p)}</div>
         </div>
       `).join('')}
     </div>
@@ -519,112 +650,369 @@ function renderAlerta(titulo, lista, tipo) {
 }
 
 // ------------------------------------------------------------
-// Interações
+// Filtros, ordenação, chips e paginação
 // ------------------------------------------------------------
-function bindEventos(container, dados, cadastro, mesRef, meses) {
+const CHIPS = [
+  { id: 'todos', label: 'Todos' },
+  { id: 'curvaA', label: 'Curva A' },
+  { id: 'top50', label: 'Top 50' },
+  { id: 'cresceu', label: 'Cresceram' },
+  { id: 'caiu', label: 'Cairam' },
+  { id: 'parou', label: 'Pararam' },
+  { id: 'novo', label: 'Novos' },
+  { id: 'concentrado', label: 'Concentrados' },
+  { id: 'multicliente', label: '2+ clientes' }
+];
+
+function getListaFiltrada() {
+  const d = _dadosAtuais;
+  if (!d) return [];
+  const busca = (_ui.busca || '').trim().toLowerCase();
+
+  let lista = d.ranking.filter(p => {
+    if (_ui.grupo && p.grupo !== _ui.grupo) return false;
+    if (_ui.fabricante && p.fabricante !== _ui.fabricante) return false;
+    if (busca) {
+      const alvo = (p.codigo + ' ' + (p.codigoFabricante || '') + ' ' + p.descricao).toLowerCase();
+      if (!alvo.includes(busca)) return false;
+    }
+    switch (_ui.quick) {
+      case 'curvaA': return p.curva === 'A';
+      case 'cresceu': return p.status === 'cresceu';
+      case 'caiu': return p.status === 'caiu';
+      case 'parou': return p.status === 'parou';
+      case 'novo': return p.status === 'novo';
+      case 'concentrado': return p.concentrado;
+      case 'multicliente': return p.numClientes >= 2;
+      default: return true;
+    }
+  });
+
+  if (_ui.quick === 'top50') {
+    lista = lista.slice().sort((a, b) => b.valor - a.valor).slice(0, 50);
+  }
+
+  // Ordenação
+  const col = _ui.sortCol || 'valor';
+  const dir = _ui.sortDir === 'asc' ? 1 : -1;
+  const statusPeso = { cresceu: 5, novo: 4, estavel: 3, caiu: 2, parou: 1 };
+  const curvaPeso = { A: 3, B: 2, C: 1, '—': 0 };
+
+  lista = lista.slice().sort((a, b) => {
+    let va = a[col], vb = b[col];
+    if (col === 'curva') { va = curvaPeso[va] || 0; vb = curvaPeso[vb] || 0; }
+    else if (col === 'status') { va = statusPeso[va] || 0; vb = statusPeso[vb] || 0; }
+    else if (col === 'descricao' || col === 'grupo' || col === 'fabricante' || col === 'codigo') {
+      va = String(va || '').toLowerCase();
+      vb = String(vb || '').toLowerCase();
+      return va.localeCompare(vb) * dir;
+    } else {
+      if (va == null) va = -Infinity;
+      if (vb == null) vb = -Infinity;
+      if (va === vb) return 0;
+      return (va - vb) * dir;
+    }
+    return (va - vb) * dir;
+  });
+
+  return lista;
+}
+
+function renderTabela() {
+  const d = _dadosAtuais;
+  if (!d) return;
+
+  const chipsEl = document.getElementById('prod-chips');
+  if (chipsEl) {
+    const contagens = {
+      todos: d.ranking.length,
+      curvaA: d.kpis.curvaA.length,
+      cresceu: d.ranking.filter(p => p.status === 'cresceu').length,
+      caiu: d.ranking.filter(p => p.status === 'caiu').length,
+      parou: d.kpis.produtosPararam,
+      novo: d.ranking.filter(p => p.status === 'novo').length,
+      concentrado: d.ranking.filter(p => p.concentrado).length,
+      multicliente: d.ranking.filter(p => p.numClientes >= 2).length
+    };
+    chipsEl.innerHTML = CHIPS.map(c => {
+      const ativo = _ui.quick === c.id ? 'active' : '';
+      const cnt = c.id === 'top50' ? '' : `<span class="cnt">${contagens[c.id] != null ? contagens[c.id] : ''}</span>`;
+      return `<button class="prod-chip ${ativo}" data-chip="${c.id}">${c.label}${cnt}</button>`;
+    }).join('');
+    chipsEl.querySelectorAll('[data-chip]').forEach(btn => {
+      btn.onclick = () => {
+        _ui.quick = btn.dataset.chip;
+        _ui.page = 1;
+        renderTabela();
+      };
+    });
+  }
+
+  const lista = getListaFiltrada();
+  const total = lista.length;
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (_ui.page > totalPages) _ui.page = totalPages;
+  const startIdx = (_ui.page - 1) * PAGE_SIZE;
+  const pageRows = lista.slice(startIdx, startIdx + PAGE_SIZE);
+
+  // Contador e filtros ativos
+  const countEl = document.getElementById('prod-count');
+  if (countEl) {
+    countEl.textContent = total === 1 ? '1 produto' : `${fmtNum(total, 0)} produtos`;
+  }
+
+  const ativosEl = document.getElementById('prod-filtros-ativos');
+  const limparBtn = document.getElementById('prod-limpar');
+  if (ativosEl) {
+    const partes = [];
+    if (_ui.quick !== 'todos') {
+      const chip = CHIPS.find(c => c.id === _ui.quick);
+      if (chip) partes.push('Filtro: ' + chip.label);
+    }
+    if (_ui.grupo) partes.push('Grupo: ' + _ui.grupo);
+    if (_ui.fabricante) partes.push('Fabricante: ' + _ui.fabricante);
+    if (_ui.busca) partes.push('Busca: "' + _ui.busca + '"');
+    ativosEl.textContent = partes.length ? partes.join(' · ') : '';
+    if (limparBtn) limparBtn.style.display = partes.length ? 'inline-block' : 'none';
+  }
+
+  // Tabela
+  const tbody = document.getElementById('prod-tbody');
+  if (!tbody) return;
+
+  if (pageRows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">Nenhum produto encontrado com esses filtros.</td></tr>';
+  } else {
+    tbody.innerHTML = pageRows.map(p => {
+      const corCurva = p.curva === 'A' ? 'var(--af-verde)' : p.curva === 'B' ? 'var(--af-amarelo)' : '#94a3b8';
+      let badge = '';
+      if (p.status === 'cresceu') badge = '<span class="badge ok">▲ Cresceu</span>';
+      else if (p.status === 'caiu') badge = '<span class="badge danger">▼ Caiu</span>';
+      else if (p.status === 'parou') badge = '<span class="badge danger">Parou</span>';
+      else if (p.status === 'novo') badge = '<span class="badge" style="background:#E0E7FF;color:#3730A3;">✨ Novo</span>';
+      else badge = '<span class="badge neutral">Estável</span>';
+
+      let varHtml = '<span style="color:#94a3b8;">—</span>';
+      if (p.deltaPct != null) {
+        const cor = p.deltaPct >= 0 ? 'var(--af-verde)' : 'var(--af-vermelho)';
+        varHtml = `<span style="color:${cor}; font-weight:600;">${p.deltaPct >= 0 ? '▲' : '▼'} ${Math.abs(p.deltaPct).toFixed(1)}%</span>`;
+      } else if (p.valor > 0 && p.valorAnt === 0) {
+        varHtml = '<span style="color:#3730A3; font-weight:600;">Novo</span>';
+      }
+
+      const semCadastroTag = p.semCadastro
+        ? ' <span class="badge" style="background:#FEE2E2;color:#991b1b;font-size:9px;">Sem cadastro 331</span>'
+        : '';
+      const codFabSub = p.codigoFabricante
+        ? `<div class="prod-sub" title="Código de fabricante">Fab: ${escapeHtml(p.codigoFabricante)}</div>`
+        : '';
+
+      const clientesCell = p.numClientes > 0
+        ? `${p.numClientes}${p.concentrado ? ' <span title="Concentrado em 1 cliente" style="color:var(--af-amarelo);">⚠</span>' : ''}`
+        : '—';
+
+      return `
+        <tr data-codigo="${escapeHtml(p.codigo)}">
+          <td><span class="badge" style="background:${corCurva}15;color:${corCurva};border:1px solid ${corCurva}40;font-weight:700;">${p.curva}</span></td>
+          <td>
+            <strong>${escapeHtml(p.codigo)}</strong>
+            ${codFabSub}
+          </td>
+          <td><div class="prod-desc" title="${escapeHtml(p.descricao)}">${escapeHtml(p.descricao)}${semCadastroTag}</div></td>
+          <td style="font-size:11px; color:#64748b;">${escapeHtml(p.grupo)}</td>
+          <td style="font-size:11px; color:#64748b;">${escapeHtml(p.fabricante)}</td>
+          <td class="num">${p.qtd > 0 ? fmtNum(p.qtd, 0) : '—'}</td>
+          <td class="num"><strong>${p.valor > 0 ? fmtBRL(p.valor) : 'R$ 0,00'}</strong></td>
+          <td class="num">${clientesCell}</td>
+          <td class="num">${varHtml}</td>
+          <td>${badge}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  // Paginação (topo e rodapé)
+  const pagHtml = total === 0 ? '' : `
+    <div>Mostrando <strong>${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)}</strong> de <strong>${fmtNum(total, 0)}</strong></div>
+    <div class="prod-pag-btns">
+      <button class="btn btn-sm" id="prod-prev" ${_ui.page <= 1 ? 'disabled' : ''}>‹ Anterior</button>
+      <span>Página ${_ui.page} de ${totalPages}</span>
+      <button class="btn btn-sm" id="prod-next" ${_ui.page >= totalPages ? 'disabled' : ''}>Próxima ›</button>
+    </div>
+  `;
+  const pagTop = document.getElementById('prod-pag-top');
+  const pagBot = document.getElementById('prod-pag-bottom');
+  if (pagTop) pagTop.innerHTML = pagHtml;
+  if (pagBot) pagBot.innerHTML = pagHtml;
+
+  ['prod-prev', 'prod-next'].forEach(id => {
+    document.querySelectorAll('#' + id).forEach(btn => {
+      btn.onclick = () => {
+        if (id === 'prod-prev' && _ui.page > 1) _ui.page--;
+        if (id === 'prod-next' && _ui.page < totalPages) _ui.page++;
+        renderTabela();
+      };
+    });
+  });
+
+  // Indicador de ordenação nos th
+  document.querySelectorAll('.prod-table th[data-sort]').forEach(th => {
+    const base = th.textContent.replace(/[▲▼]\s*$/, '').trim();
+    th.textContent = base + (th.dataset.sort === _ui.sortCol ? (_ui.sortDir === 'asc' ? ' ▲' : ' ▼') : '');
+  });
+}
+
+// ------------------------------------------------------------
+// Eventos
+// ------------------------------------------------------------
+function bindEventos(container, dados, meses) {
   document.getElementById('prod-btn-import').onclick = () => abrirModalImportacao331();
 
   document.getElementById('prod-mes').onchange = e => {
-    state._produtosMesRef = e.target.value;
+    _ui.mesRef = e.target.value;
+    _ui.page = 1;
     renderProdutos();
   };
 
   document.getElementById('prod-refresh').onclick = async () => {
-    state._produtosCacheCadastro = null;
     state._produtosCacheVendas = {};
+    state._produtosCacheMeta = {};
+    state._produtosCountAtivos = null;
     await renderProdutos();
     toast('🔄 Produtos atualizados.');
   };
 
-  const tbody = document.getElementById('prod-tbody');
-  const countEl = document.getElementById('prod-count');
-  const inputs = ['prod-busca', 'prod-grupo', 'prod-fabricante', 'prod-status'];
+  const buscaEl = document.getElementById('prod-busca');
+  if (buscaEl) {
+    buscaEl.oninput = () => {
+      _ui.busca = buscaEl.value;
+      _ui.page = 1;
+      renderTabela();
+    };
+  }
 
-  const aplicarFiltros = () => {
-    const busca = (document.getElementById('prod-busca').value || '').trim().toLowerCase();
-    const grupo = document.getElementById('prod-grupo').value;
-    const fab = document.getElementById('prod-fabricante').value;
-    const status = document.getElementById('prod-status').value;
+  const selGrupo = document.getElementById('prod-filtro-grupo');
+  if (selGrupo) {
+    selGrupo.onchange = () => {
+      _ui.grupo = selGrupo.value;
+      _ui.page = 1;
+      renderTabela();
+      atualizarMixAtivo();
+    };
+  }
 
-    const filtrada = dados.ranking.filter(p => {
-      if (grupo && p.grupo !== grupo) return false;
-      if (fab && p.fabricante !== fab) return false;
-      if (status && p.status !== status) return false;
-      if (busca) {
-        const t = (p.codigo + ' ' + p.descricao).toLowerCase();
-        if (!t.includes(busca)) return false;
-      }
-      return true;
-    });
-    countEl.textContent = filtrada.length + ' itens';
-    tbody.innerHTML = renderRankingRows(filtrada);
-  };
+  const selFab = document.getElementById('prod-filtro-fabricante');
+  if (selFab) {
+    selFab.onchange = () => {
+      _ui.fabricante = selFab.value;
+      _ui.page = 1;
+      renderTabela();
+      atualizarMixAtivo();
+    };
+  }
 
-  inputs.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) { el.oninput = aplicarFiltros; el.onchange = aplicarFiltros; }
-  });
+  const limpar = document.getElementById('prod-limpar');
+  if (limpar) {
+    limpar.onclick = () => {
+      _ui.busca = ''; _ui.grupo = ''; _ui.fabricante = ''; _ui.quick = 'todos'; _ui.page = 1;
+      if (buscaEl) buscaEl.value = '';
+      if (selGrupo) selGrupo.value = '';
+      if (selFab) selFab.value = '';
+      renderTabela();
+      atualizarMixAtivo();
+    };
+  }
 
-  aplicarFiltros();
-
-  tbody.addEventListener('click', e => {
-    const tr = e.target.closest('tr[data-codigo]');
-    if (!tr) return;
-    const codigo = tr.dataset.codigo;
-    const prod = dados.ranking.find(p => p.codigo === codigo);
-    if (prod) abrirProduto360(prod, mesRef);
-  });
-
-  container.querySelectorAll('[data-prod-alerta]').forEach(el => {
+  // KPIs clicáveis
+  container.querySelectorAll('[data-kpi]').forEach(el => {
     el.onclick = () => {
-      const prod = dados.ranking.find(p => p.codigo === el.dataset.prodAlerta);
-      if (prod) abrirProduto360(prod, mesRef);
+      const k = el.dataset.kpi;
+      if (k === 'top') {
+        if (dados.kpis.topProduto) abrirProduto360(dados.kpis.topProduto, dados.mesRef);
+        return;
+      }
+      _ui.quick = k === 'todos' ? 'todos' : k;
+      _ui.page = 1;
+      renderTabela();
+      const tabela = container.querySelector('.prod-table');
+      if (tabela) tabela.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
   });
-}
 
-function renderRankingRows(lista) {
-  if (lista.length === 0) {
-    return '<tr><td colspan="10" style="text-align:center; padding:24px; color:#888;">Nenhum produto com esses filtros.</td></tr>';
+  // Barras do mix clicáveis
+  container.querySelectorAll('[data-mix-campo]').forEach(el => {
+    el.onclick = () => {
+      const campo = el.dataset.mixCampo;
+      const valor = el.dataset.mixValor;
+      if (campo === 'grupo') {
+        _ui.grupo = (_ui.grupo === valor) ? '' : valor;
+        if (selGrupo) selGrupo.value = _ui.grupo;
+      } else {
+        _ui.fabricante = (_ui.fabricante === valor) ? '' : valor;
+        if (selFab) selFab.value = _ui.fabricante;
+      }
+      _ui.page = 1;
+      renderTabela();
+      atualizarMixAtivo();
+    };
+  });
+
+  // Alertas clicáveis → Produto 360
+  container.querySelectorAll('[data-open-prod]').forEach(el => {
+    el.onclick = () => {
+      const cod = el.dataset.openProd;
+      const prod = dados.ranking.find(p => p.codigo === cod);
+      if (prod) abrirProduto360(prod, dados.mesRef);
+    };
+  });
+
+  // Clique na linha do ranking → Produto 360
+  const tbody = document.getElementById('prod-tbody');
+  if (tbody) {
+    tbody.addEventListener('click', e => {
+      const tr = e.target.closest('tr[data-codigo]');
+      if (!tr) return;
+      const prod = dados.ranking.find(p => p.codigo === tr.dataset.codigo);
+      if (prod) abrirProduto360(prod, dados.mesRef);
+    });
   }
-  const visivel = lista.slice(0, 500);
-  return visivel.map(p => {
-    const corCurva = p.curva === 'A' ? 'var(--af-verde)' : p.curva === 'B' ? 'var(--af-amarelo)' : '#64748b';
-    let statusBadge = '';
-    if (p.status === 'cresceu') statusBadge = '<span class="badge ok">▲ Cresceu</span>';
-    else if (p.status === 'caiu') statusBadge = '<span class="badge danger">▼ Caiu</span>';
-    else if (p.status === 'parou') statusBadge = '<span class="badge danger">Parou</span>';
-    else if (p.status === 'novo') statusBadge = '<span class="badge" style="background:#E0E7FF; color:#3730A3;">✨ Novo</span>';
-    else statusBadge = '<span class="badge neutral">—</span>';
 
-    let varTxt = '<span style="color:#94a3b8;">—</span>';
-    if (p.deltaPct != null) {
-      const cor = p.delta >= 0 ? 'var(--af-verde)' : 'var(--af-vermelho)';
-      varTxt = `<span style="color:${cor}; font-weight:600;">${p.delta >= 0 ? '▲' : '▼'} ${Math.abs(p.deltaPct).toFixed(1)}%</span>`;
-    } else if (p.valor > 0 && p.valorAnt === 0) {
-      varTxt = '<span style="color:#3730A3; font-weight:600;">Novo</span>';
-    }
+  // Clique nos cabeçalhos para ordenar
+  container.querySelectorAll('.prod-table th[data-sort]').forEach(th => {
+    th.onclick = () => {
+      const col = th.dataset.sort;
+      if (_ui.sortCol === col) {
+        _ui.sortDir = _ui.sortDir === 'asc' ? 'desc' : 'asc';
+      } else {
+        _ui.sortCol = col;
+        _ui.sortDir = ['codigo', 'descricao', 'grupo', 'fabricante'].includes(col) ? 'asc' : 'desc';
+      }
+      _ui.page = 1;
+      renderTabela();
+    };
+  });
 
-    return `
-      <tr data-codigo="${escapeHtml(p.codigo)}" style="cursor:pointer;">
-        <td><span class="badge" style="background:${corCurva}15; color:${corCurva}; border:1px solid ${corCurva}30; font-weight:700;">${p.curva}</span></td>
-        <td><strong>${escapeHtml(p.codigo)}</strong></td>
-        <td style="max-width:280px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeHtml(p.descricao)}">${escapeHtml(p.descricao)}</td>
-        <td style="font-size:12px; color:#64748b;">${escapeHtml(p.grupo)}</td>
-        <td style="font-size:12px; color:#64748b;">${escapeHtml(p.fabricante)}</td>
-        <td class="num">${fmtNum(p.qtd, 0)}</td>
-        <td class="num"><strong>${fmtBRL(p.valor)}</strong></td>
-        <td class="num">${p.numClientes}</td>
-        <td class="num">${varTxt}</td>
-        <td>${statusBadge}</td>
-      </tr>
-    `;
-  }).join('');
+  function atualizarMixAtivo() {
+    container.querySelectorAll('[data-mix-campo]').forEach(el => {
+      const campo = el.dataset.mixCampo;
+      const valor = el.dataset.mixValor;
+      const ativo = campo === 'grupo' ? (_ui.grupo === valor) : (_ui.fabricante === valor);
+      el.classList.toggle('active', ativo);
+    });
+  }
 }
 
 // ------------------------------------------------------------
-// Produto 360 (modal)
+// Produto 360
 // ------------------------------------------------------------
+function clientesPorNormMap() {
+  const map = {};
+  (state.clientes || []).forEach(c => {
+    if (c.nome) map[normalizarNomeCliente(c.nome)] = c;
+  });
+  return map;
+}
+
 async function abrirProduto360(produto, mesRef) {
   garantirEstilosProdutos();
 
@@ -633,26 +1021,26 @@ async function abrirProduto360(produto, mesRef) {
     modal = document.createElement('div');
     modal.id = 'modal-produto-360';
     modal.className = 'modal';
-    modal.innerHTML = '<div class="modal-content" style="max-width:960px; padding:0; height:85vh; display:flex; flex-direction:column; overflow:hidden;"></div>';
+    modal.innerHTML = '<div class="modal-content" style="max-width:980px; padding:0; height:88vh; display:flex; flex-direction:column; overflow:hidden;"></div>';
     document.body.appendChild(modal);
     modal.addEventListener('click', e => { if (e.target.id === 'modal-produto-360') modal.classList.remove('show'); });
   }
   const mc = modal.querySelector('.modal-content');
 
   mc.innerHTML = `
-    <div style="padding:16px 24px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+    <div style="padding:14px 20px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
       <div style="min-width:0;">
-        <h2 style="font-size:18px; margin:0;">${escapeHtml(produto.descricao)}</h2>
+        <h2 style="font-size:17px; margin:0;">${escapeHtml(produto.descricao)}</h2>
         <p style="font-size:12px; margin:4px 0 0; color:#64748b;">
-          Cód. interno: <strong>${escapeHtml(produto.codigo)}</strong> · Grupo: ${escapeHtml(produto.grupo)} · Fabricante: ${escapeHtml(produto.fabricante)}
+          Cód.: <strong>${escapeHtml(produto.codigo)}</strong>
+          ${produto.codigoFabricante ? ` · Cód. Fab.: <strong>${escapeHtml(produto.codigoFabricante)}</strong>` : ''}
+          · Grupo: ${escapeHtml(produto.grupo)} · Fabricante: ${escapeHtml(produto.fabricante)}
         </p>
       </div>
       <button class="btn btn-sm" id="p360-fechar">Fechar</button>
     </div>
-    <div style="padding:20px 24px; overflow-y:auto; flex:1;">
-      <div id="p360-body">
-        <div class="p360-vazio">Carregando dados do produto…</div>
-      </div>
+    <div style="padding:16px 20px; overflow-y:auto; flex:1;" id="p360-scroll">
+      <div id="p360-body"><div class="p360-vazio">Carregando dados do produto…</div></div>
     </div>
   `;
   modal.classList.add('show');
@@ -662,20 +1050,21 @@ async function abrirProduto360(produto, mesRef) {
     const dados = await carregarDadosProduto360(produto, mesRef);
     const body = document.getElementById('p360-body');
     if (!body) return;
-    body.innerHTML = renderProduto360Body(dados, produto, mesRef);
+    body.innerHTML = renderProduto360Body(dados, produto);
+    bindProduto360Eventos(body, dados);
   } catch (err) {
     console.error('[Produto 360]', err);
     const body = document.getElementById('p360-body');
-    if (body) body.innerHTML = `<div class="p360-vazio" style="color:#dc2626;">Erro ao carregar dados: ${escapeHtml(err.message || '')}</div>`;
+    if (body) body.innerHTML = `<div class="p360-vazio" style="color:#dc2626;">Erro ao carregar: ${escapeHtml(err.message || '')}</div>`;
   }
 }
 
 async function carregarDadosProduto360(produto, mesRef) {
   const [ano, mes] = mesRef.split('-').map(Number);
-  const dIni = new Date(ano, mes - 12, 1);
+  const dIni = new Date(ano, mes - 6, 1); // últimos 6 meses para evolução
   const mesIni = dIni.getFullYear() + '-' + String(dIni.getMonth() + 1).padStart(2, '0') + '-01';
 
-  const data = await fetchAllPaginado(() =>
+  const rowsRaw = await fetchAllPaginado(() =>
     session.sb
       .from('vendas_itens_produto_cliente_mom')
       .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd')
@@ -689,7 +1078,7 @@ async function carregarDadosProduto360(produto, mesRef) {
     ? new Set()
     : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
 
-  const rows = (data || []).filter(v => {
+  const rows = (rowsRaw || []).filter(v => {
     if (!filialNoEscopo(v.filial_id, ui.escopoAtual)) return false;
     if (ui.modoVendedor && v.vendedor_id !== ui.modoVendedor) return false;
     if (!ui.incluirAdministrativos && v.vendedor_id && adminIds.has(v.vendedor_id)) return false;
@@ -701,36 +1090,53 @@ async function carregarDadosProduto360(produto, mesRef) {
   const compradoresSet = new Set();
 
   rows.forEach(v => {
-    const mk = (v.periodo_fim || '').slice(0, 7);
-    if (mk) porMes[mk] = (porMes[mk] || 0) + (Number(v.valor) || 0);
+    const pIni = v.periodo_ini;
+    const pFim = v.periodo_fim || pIni;
+    const mk = (pFim || pIni || '').slice(0, 7);
+    if (!mk) return;
+
+    // Para evolução mensal, usa rateio pelo mês do periodo_fim
+    const bounds = boundsDoMes(mk);
+    const f = fatorNoMes(pIni, pFim, bounds.start, bounds.end);
+    const val = (Number(v.valor) || 0) * f;
+    const qtd = (Number(v.qtd) || 0) * f;
+
+    porMes[mk] = (porMes[mk] || 0) + val;
+
     const cli = v.cliente_norm || '';
     if (cli) {
       compradoresSet.add(cli);
       if (!porCliente[cli]) porCliente[cli] = { valor: 0, qtd: 0, ultima: null };
-      porCliente[cli].valor += Number(v.valor) || 0;
-      porCliente[cli].qtd += Number(v.qtd) || 0;
-      const pf = v.periodo_fim || '';
-      if (pf && (!porCliente[cli].ultima || pf > porCliente[cli].ultima)) porCliente[cli].ultima = pf;
+      porCliente[cli].valor += val;
+      porCliente[cli].qtd += qtd;
+      if (pFim && (!porCliente[cli].ultima || pFim > porCliente[cli].ultima)) {
+        porCliente[cli].ultima = pFim;
+      }
     }
   });
 
-  const mesesOrdenados = Object.keys(porMes).sort().reverse();
-  const evolucao = mesesOrdenados.slice(0, 12).map(mk => ({ mes: mk, valor: porMes[mk] })).reverse();
+  // Evolução dos últimos 6 meses (inclui meses zerados entre o início e mesRef)
+  const evolucao = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(ano, mes - 1 - i, 1);
+    const mk = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    evolucao.push({ mes: mk, valor: porMes[mk] || 0 });
+  }
 
-  const clientesMap = {};
-  (state.clientes || []).forEach(c => {
-    if (c.nome) clientesMap[normalizarNomeCliente(c.nome)] = c;
-  });
+  const cliMap = clientesPorNormMap();
 
   const topClientes = Object.entries(porCliente)
     .map(([norm, info]) => {
-      const c = clientesMap[norm];
+      const c = cliMap[norm];
       return {
         norm,
         nome: c ? c.nome : norm,
         codigo: c ? c.codigo : '',
         cidade: c ? c.cidade : '',
         clienteId: c ? c.id : null,
+        telefone: c ? c.telefone : '',
+        vendedor: c ? c.vendedor : '',
+        uf: c ? (c.uf || 'PA') : 'PA',
         ...info
       };
     })
@@ -739,22 +1145,32 @@ async function carregarDadosProduto360(produto, mesRef) {
   const hoje = isoDate(new Date());
   const pararam = topClientes.filter(c => {
     if (!c.ultima) return false;
-    const dias = diffDias(c.ultima, hoje);
-    return dias >= 60;
+    return diffDias(c.ultima, hoje) >= 60;
   });
 
+  // Cross-sell: clientes ativos (< 90 dias) que nunca compraram este produto
   const ativosCarteira = (state.clientes || []).filter(c => {
     if (!filialNoEscopo(c.filialId, ui.escopoAtual)) return false;
     if (ui.modoVendedor && c.vendedor !== ui.modoVendedor) return false;
     if (!c.ultimaCompra) return false;
-    const dias = diffDias(c.ultimaCompra, hoje);
-    return dias < 90;
+    return diffDias(c.ultimaCompra, hoje) < 90;
   });
-  const normCompradores = compradoresSet;
   const candidatosCross = ativosCarteira
-    .filter(c => !normCompradores.has(normalizarNomeCliente(c.nome)))
+    .filter(c => !compradoresSet.has(normalizarNomeCliente(c.nome)))
     .sort((a, b) => (b.valorMedioMensal || 0) - (a.valorMedioMensal || 0))
-    .slice(0, 30);
+    .slice(0, 25)
+    .map(c => ({
+      norm: normalizarNomeCliente(c.nome),
+      nome: c.nome,
+      codigo: c.codigo || '',
+      cidade: c.cidade || '',
+      clienteId: c.id,
+      telefone: c.telefone || '',
+      vendedor: c.vendedor || '',
+      uf: c.uf || 'PA',
+      valor: c.valorMedioMensal || 0,
+      ultima: c.ultimaCompra
+    }));
 
   return {
     evolucao,
@@ -765,63 +1181,160 @@ async function carregarDadosProduto360(produto, mesRef) {
   };
 }
 
-function renderProduto360Body(d, produto, mesRef) {
-  const evolHtml = d.evolucao.length === 0
-    ? '<div class="p360-vazio">Sem histórico.</div>'
-    : d.evolucao.map(x => `
-        <div class="p360-item">
-          <span class="nome">${mesLabel(x.mes)}</span>
-          <span class="val">${fmtBRL(x.valor)}</span>
-        </div>
-      `).join('');
+function renderAcoesCliente(c) {
+  const zap = c.telefone
+    ? `<button class="p360-btn" data-act="zap" data-norm="${escapeHtml(c.norm)}" title="Abrir WhatsApp">💬</button>`
+    : '';
+  const ligar = `<button class="p360-btn" data-act="ligar" data-norm="${escapeHtml(c.norm)}" title="Registrar ligação">📞</button>`;
+  const ficha = c.clienteId
+    ? `<button class="p360-btn" data-act="cli360" data-id="${escapeHtml(c.clienteId)}" title="Abrir Cliente 360">👁️</button>`
+    : '';
+  return `<div class="p360-actions">${zap}${ligar}${ficha}</div>`;
+}
 
-  const topHtml = d.topClientes.length === 0
-    ? '<div class="p360-vazio">Sem clientes.</div>'
-    : d.topClientes.map(c => `
-        <div class="p360-item">
-          <div class="nome" title="${escapeHtml(c.nome)}">${escapeHtml(c.nome)}${c.cidade ? ' <span style="color:#94a3b8;">· ' + escapeHtml(c.cidade) + '</span>' : ''}</div>
-          <span class="val">${fmtBRL(c.valor)}</span>
-        </div>
-      `).join('');
+function renderProduto360Body(d, produto) {
+  const kpiAtual = d.evolucao[d.evolucao.length - 1]?.valor || 0;
+  const kpiAnt = d.evolucao[d.evolucao.length - 2]?.valor || 0;
+  const varPct = kpiAnt > 0 ? ((kpiAtual - kpiAnt) / kpiAnt) * 100 : null;
 
-  const pararamHtml = d.pararam.length === 0
-    ? '<div class="p360-vazio">Nenhum cliente parou nos últimos 60 dias.</div>'
-    : d.pararam.map(c => `
-        <div class="p360-item">
-          <div class="nome" title="${escapeHtml(c.nome)}">${escapeHtml(c.nome)} <span style="color:#94a3b8; font-size:11px;">(últ. ${c.ultima})</span></div>
-          <span class="val" style="color:var(--af-vermelho);">${fmtBRL(c.valor)}</span>
-        </div>
-      `).join('');
+  const maxEvol = Math.max(...d.evolucao.map(x => x.valor), 1);
+  const evolHtml = `
+    <div class="p360-evol-bar">
+      ${d.evolucao.map(x => {
+        const h = Math.max(3, (x.valor / maxEvol) * 95);
+        const lbl = x.mes.slice(5, 7) + '/' + x.mes.slice(2, 4);
+        const valTxt = x.valor >= 1000 ? (x.valor / 1000).toFixed(1).replace('.', ',') + 'k' : (x.valor > 0 ? x.valor.toFixed(0) : '');
+        return `
+          <div class="p360-evol-col" title="${mesLabel(x.mes)}: ${fmtBRL(x.valor)}">
+            <div class="p360-evol-val">${valTxt}</div>
+            <div class="p360-evol-fill" style="height:${h}%;"></div>
+            <div class="p360-evol-lbl">${lbl}</div>
+          </div>
+        `;
+      }).join('')}
+    </div>
+  `;
 
-  const crossHtml = d.crossSell.length === 0
-    ? '<div class="p360-vazio">Nenhum cliente ativo sem esse produto.</div>'
-    : d.crossSell.map(c => `
-        <div class="p360-item">
+  const renderLista = (itens, tipoVazio, fmtVal, corVal) => {
+    if (!itens || itens.length === 0) return `<div class="p360-vazio">${tipoVazio}</div>`;
+    return itens.map(c => `
+      <div class="p360-item">
+        <div class="info">
           <div class="nome" title="${escapeHtml(c.nome)}">${escapeHtml(c.nome)}</div>
-          <span class="val" style="color:#16a34a;">${fmtBRL(c.valorMedioMensal || 0)}/mês</span>
+          <div class="sub">${c.codigo ? '[' + escapeHtml(c.codigo) + '] ' : ''}${c.cidade ? escapeHtml(c.cidade) : ''}${c.ultima ? ' · últ. ' + escapeHtml(c.ultima) : ''}</div>
         </div>
-      `).join('');
+        <div class="val" style="color:${corVal};">${fmtVal(c)}</div>
+        ${renderAcoesCliente(c)}
+      </div>
+    `).join('');
+  };
 
   return `
-    <div class="p360-grid">
-      <div class="p360-card">
-        <div class="p360-title">📈 Evolução (últimos 12 meses)</div>
-        ${evolHtml}
+    <div class="p360-kpi-row">
+      <div class="p360-kpi">
+        <div class="lbl">Faturamento no mês</div>
+        <div class="vl">${fmtBRL(kpiAtual)}</div>
       </div>
-      <div class="p360-card">
-        <div class="p360-title">🏆 Top clientes (${d.topClientes.length})</div>
-        ${topHtml}
+      <div class="p360-kpi">
+        <div class="lbl">Mês anterior</div>
+        <div class="vl">${fmtBRL(kpiAnt)}</div>
+      </div>
+      <div class="p360-kpi">
+        <div class="lbl">Variação</div>
+        <div class="vl" style="color:${varPct != null && varPct < 0 ? 'var(--af-vermelho)' : 'var(--af-verde)'};">
+          ${varPct != null ? (varPct >= 0 ? '▲ ' : '▼ ') + Math.abs(varPct).toFixed(1) + '%' : '—'}
+        </div>
+      </div>
+      <div class="p360-kpi">
+        <div class="lbl">Clientes no histórico</div>
+        <div class="vl">${d.totalCompradores}</div>
       </div>
     </div>
-    <div class="p360-grid" style="margin-top:16px;">
+
+    <div class="p360-card" style="margin-bottom:16px;">
+      <div class="p360-title">📈 Evolução (últimos 6 meses)</div>
+      ${evolHtml}
+    </div>
+
+    <div class="p360-grid">
       <div class="p360-card">
-        <div class="p360-title" style="color:var(--af-vermelho);">🔻 Quem comprava e parou (60+ dias)</div>
-        ${pararamHtml}
+        <div class="p360-title">🏆 Top clientes do produto</div>
+        ${renderLista(d.topClientes, 'Sem clientes no período.', c => fmtBRL(c.valor), '#0F172A')}
       </div>
       <div class="p360-card">
-        <div class="p360-title" style="color:#16a34a;">🎯 Oportunidade de cross-sell</div>
-        ${crossHtml}
+        <div class="p360-title" style="color:var(--af-vermelho);">🔻 Compravam e pararam (60+ dias)</div>
+        ${renderLista(d.pararam, 'Nenhum cliente parou há 60+ dias.', c => fmtBRL(c.valor), 'var(--af-vermelho)')}
+      </div>
+    </div>
+
+    <div class="p360-grid" style="margin-top:16px;">
+      <div class="p360-card">
+        <div class="p360-title" style="color:#16a34a;">🎯 Oportunidade de cross-sell (ativos que nunca compraram)</div>
+        ${renderLista(d.crossSell, 'Nenhum cliente ativo sem esse produto.', c => fmtBRL(c.valor) + '/mês', '#16a34a')}
+      </div>
+      <div class="p360-card">
+        <div class="p360-title">💡 Como agir</div>
+        <div style="font-size:12px; color:#475569; line-height:1.6;">
+          <p style="margin:0 0 6px;">• <strong>Top clientes:</strong> ligue para repor antes de acabarem (compra recorrente).</p>
+          <p style="margin:0 0 6px;">• <strong>Quem parou:</strong> use o Zap ou ligue para reativar a compra deste item.</p>
+          <p style="margin:0 0 6px;">• <strong>Cross-sell:</strong> clientes ativos que compram da empresa, mas não este produto — abordagem de oferta direcionada.</p>
+        </div>
       </div>
     </div>
   `;
+}
+
+function bindProduto360Eventos(bodyEl, dados) {
+  const todosClientes = [...dados.topClientes, ...dados.pararam, ...dados.crossSell];
+  const clientePorNorm = {};
+  todosClientes.forEach(c => { if (c.norm) clientePorNorm[c.norm] = c; });
+
+  bodyEl.onclick = e => {
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    e.stopPropagation();
+
+    const act = btn.dataset.act;
+    const norm = btn.dataset.norm;
+    const id = btn.dataset.id;
+    const modal360 = document.getElementById('modal-produto-360');
+
+    if (act === 'cli360' && id) {
+      if (modal360) modal360.classList.remove('show');
+      if (window._abrirCliente360) window._abrirCliente360(id);
+      return;
+    }
+
+    const c = clientePorNorm[norm];
+    if (!c) return;
+
+    if (act === 'zap') {
+      if (!c.telefone) { toast('⚠ Cliente sem telefone cadastrado.'); return; }
+      let nomeVend = '';
+      if (state.vendedorLogado && state.vendedorLogado.nome) nomeVend = state.vendedorLogado.nome;
+      else if (ui.modoVendedor) {
+        const v = (state.vendedores || []).find(x => x.id === ui.modoVendedor);
+        if (v) nomeVend = v.nome;
+      } else if (c.vendedor) {
+        const v = (state.vendedores || []).find(x => x.id === c.vendedor);
+        if (v) nomeVend = v.nome;
+      }
+      if (window._abrirWhatsApp) window._abrirWhatsApp(c.telefone, c.nome, nomeVend);
+      else if (abrirWhatsApp) abrirWhatsApp(c.telefone, c.nome, nomeVend);
+      return;
+    }
+
+    if (act === 'ligar') {
+      if (modal360) modal360.classList.remove('show');
+      if (!window._abrirModalLigacao) { toast('Modal de ligação indisponível.'); return; }
+      window._abrirModalLigacao(null, {
+        empresa: c.nome,
+        codigo: c.codigo || '',
+        cidade: c.cidade || '',
+        estado: c.uf || 'PA',
+        vendedor: c.vendedor || ui.modoVendedor || '',
+        telefone: c.telefone || ''
+      });
+    }
+  };
 }

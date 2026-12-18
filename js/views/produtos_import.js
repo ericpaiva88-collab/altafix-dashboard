@@ -24,7 +24,7 @@ export function abrirModalImportacao331() {
     <p style="color:#64748b; font-size:13px; margin-bottom:16px; line-height:1.4;">
       Suba o arquivo <strong>331 com código interno</strong> (obrigatório).
       Opcionalmente suba também o <strong>331 com código de fabricante</strong>
-      para preencher o código do fabricante em cada produto.
+      para preencher o código de fabricante em cada produto.
     </p>
 
     <div style="margin-bottom:14px;">
@@ -153,11 +153,14 @@ async function _executarImportacao(modal) {
         .in('codigo_interno', batch);
     }
 
-    statusEl.textContent = `✅ Concluído. ${produtosFinal.length} produtos ativos · ${paraInativar.length} inativados. ${resumo}`;
+    statusEl.textContent = `✅ Concluído. ${produtosFinal.length} ativos · ${paraInativar.length} inativados. ${resumo}`;
     statusEl.style.color = '#16a34a';
     toast(`✅ 331 importado: ${produtosFinal.length} produtos.`);
 
+    // Limpa todos os caches da aba Produtos
     state._produtosCacheCadastro = null;
+    state._produtosCacheMeta = null;
+    state._produtosCountAtivos = null;
     state._produtosCacheVendas = {};
 
     btn.textContent = '✓ Concluído';
