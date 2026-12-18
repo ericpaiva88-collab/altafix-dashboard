@@ -184,7 +184,7 @@ function renderModoListaView() {
   tbody.querySelectorAll('[data-agenda-360]').forEach(btn => {
     btn.onclick = (e) => {
       e.stopPropagation();
-      const id = btn.dataset.agenda360;
+      const id = btn.getAttribute('data-agenda-360'); // dataset não converte "-360" (hífen + número)
       if (!id) { toast('⚠ Cliente não encontrado no cadastro.'); return; }
       abrirCliente360(id);
     };
