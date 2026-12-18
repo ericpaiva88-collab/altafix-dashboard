@@ -5,7 +5,7 @@
 import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, fmtDataBR, isoDate, diffDias, normalizarNomeCliente, toast } from '../utils.js';
 import { imprimirHTML } from './painel.js';
-import { criarIndiceClientes, resolverClienteDaLigacao, compararLigacoesRecentePrimeiro } from '../calc.js';
+import { criarIndiceClientes, resolverClienteDaLigacao, compararLigacoesRecentePrimeiro, calcABCClientes, calcRFMScores } from '../calc.js';
 
 function garantirEstilosC360() {
   if (document.getElementById('c360-styles')) return;
@@ -46,6 +46,11 @@ export function abrirCliente360(clienteId) {
 
   const cli = state.clientes.find(c => c.id === clienteId);
   if (!cli) { toast('⚠ Cliente não encontrado.'); return; }
+
+  // ABC e RFM existiam no calc.js mas ninguém chamava; calcula sob demanda (os selos ficavam "—")
+  if (cli.abcCliente === undefined) calcABCClientes(state.clientes);
+  if (cli.rfm_segmento === undefined) calcRFMScores(state.clientes);
+  const ROTULO_RFM = { campeao: 'Campeão', leal: 'Leal', promissor: 'Promissor', risco: 'Risco de perda', hibernando: 'Hibernando' };
 
   const norm = normalizarNomeCliente(cli.nome);
   const vendedor = state.vendedores.find(v => v.id === cli.vendedor);
@@ -137,7 +142,7 @@ export function abrirCliente360(clienteId) {
             <div class="c360-badges">
               <span class="badge ${statusCor}">${statusLabel}</span>
               <span class="badge neutral">ABC ${escapeHtml(cli.abcCliente || '—')}</span>
-              <span class="badge neutral">${escapeHtml(cli.rfm_segmento || '—')}</span>
+              <span class="badge neutral">${escapeHtml(ROTULO_RFM[cli.rfm_segmento] || '—')}</span>
             </div>
             <div class="c360-kpi-row"><span>Última compra</span><strong>${cli.ultimaCompra ? fmtDataBR(cli.ultimaCompra) : '—'}${diasSemComprar != null ? ' (' + diasSemComprar + 'd)' : ''}</strong></div>
             <div class="c360-kpi-row"><span>Valor total</span><strong>${fmtBRL(cli.valorTotal || 0)}</strong></div>

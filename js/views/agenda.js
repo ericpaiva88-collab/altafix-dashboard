@@ -6,6 +6,7 @@ import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, isoDate, diffDias, normalizarNomeCliente, toast } from '../utils.js';
 import { filialNoEscopo, criarIndiceClientes, resolverClienteDaLigacao, chaveCliente, chaveLigacaoSemCliente, limparNomeLigacao, compararLigacoesRecentePrimeiro } from '../calc.js';
 import { abrirWhatsAppCliente } from '../whatsapp.js';
+import { abrirCliente360 } from './cliente360.js';
 import { imprimirHTML } from './painel.js';
 
 let focoFila = [];
@@ -159,6 +160,9 @@ function renderModoListaView() {
 
     const codCidade = `<div style="font-size:11px; color:#888; margin-top:2px;">${f.codigo ? `[${f.codigo}] ` : ''}${f.cidade ? f.cidade : ''}</div>`;
 
+    const id360 = f.clienteObj ? f.clienteObj.id : '';
+    const btn360 = `<button class="btn btn-sm" title="${id360 ? 'Ver Cliente 360' : 'Cliente não encontrado no cadastro'}" style="background:${id360 ? '#F1F5F9' : '#e2e8f0'}; color:${id360 ? '#0F172A' : '#94a3b8'}; border-color:#CBD5E1;" data-agenda-360="${escapeHtml(String(id360))}">👁️</button>`;
+
     return `
       <tr>
         <td data-label="Tipo"><span class="badge ${f.tipoBadge}">${f.tipoLabel}</span></td>
@@ -168,6 +172,7 @@ function renderModoListaView() {
         <td class="num" data-label="Vale/Mês">${fmtBRL(f.valor)}</td>
         <td style="text-align:center;">
           <div style="display:flex; gap:6px; justify-content:center;">
+            ${btn360}
             ${btnZap}
             <button class="btn-ligar" data-agenda-ligar="${f.id}">Ligar</button>
           </div>
@@ -175,6 +180,15 @@ function renderModoListaView() {
       </tr>
     `;
   }).join('');
+
+  tbody.querySelectorAll('[data-agenda-360]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.agenda360;
+      if (!id) { toast('⚠ Cliente não encontrado no cadastro.'); return; }
+      abrirCliente360(id);
+    };
+  });
 
   tbody.querySelectorAll('[data-agenda-ligar]').forEach(btn => {
     btn.onclick = () => {
@@ -205,6 +219,7 @@ function renderModoFocoView() {
   const btnPular = document.getElementById('btn-foco-pular');
   const btnLigar = document.getElementById('btn-foco-ligar');
   const btnWhats = document.getElementById('btn-foco-whats');
+  const btn360 = document.getElementById('btn-foco-360');
 
   if (!elTipo) return;
 
@@ -217,6 +232,7 @@ function renderModoFocoView() {
     btnPular.style.display = 'none';
     btnLigar.style.display = 'none';
     if (btnWhats) btnWhats.style.display = 'none';
+    if (btn360) btn360.style.display = 'none';
     return;
   }
 
@@ -229,6 +245,7 @@ function renderModoFocoView() {
     btnPular.style.display = 'none';
     btnLigar.style.display = 'none';
     if (btnWhats) btnWhats.style.display = 'none';
+    if (btn360) btn360.style.display = 'none';
     return;
   }
 
@@ -253,6 +270,15 @@ function renderModoFocoView() {
 
   btnPular.style.display = 'block';
   btnLigar.style.display = 'block';
+
+  if (btn360) {
+    btn360.style.display = 'block';
+    btn360.style.opacity = item.clienteObj ? '1' : '0.5';
+    btn360.onclick = () => {
+      if (!item.clienteObj) { toast('⚠ Cliente não encontrado no cadastro.', 3000); return; }
+      abrirCliente360(item.clienteObj.id);
+    };
+  }
 
   btnPular.onclick = () => {
     focoIndex++;
