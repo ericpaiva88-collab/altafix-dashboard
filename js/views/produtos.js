@@ -18,6 +18,24 @@ let _cadastroAtual = null;
 let _mesRefAtual = null;
 
 // ------------------------------------------------------------
+// Helper de paginação (Supabase corta em 1000 linhas por padrão)
+// ------------------------------------------------------------
+async function fetchAllPaginado(buildQuery) {
+  const PAGE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + PAGE - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return all;
+}
+
+// ------------------------------------------------------------
 // Helpers
 // ------------------------------------------------------------
 function garantirEstilosProdutos() {
@@ -77,16 +95,18 @@ function mesAnterior(mesRef) {
 }
 
 // ------------------------------------------------------------
-// Carregamento (com cache em state)
+// Carregamento (com paginação e cache em state)
 // ------------------------------------------------------------
 async function getCadastro(forceReload = false) {
   if (!forceReload && state._produtosCacheCadastro) return state._produtosCacheCadastro;
 
-  const { data, error } = await session.sb
-    .from('produtos_cadastro')
-    .select('codigo_interno, codigo_fabricante, descricao, unidade, fabricante, grupo, ativo');
+  const data = await fetchAllPaginado(() =>
+    session.sb
+      .from('produtos_cadastro')
+      .select('codigo_interno, codigo_fabricante, descricao, unidade, fabricante, grupo, ativo')
+      .order('codigo_interno', { ascending: true })
+  );
 
-  if (error) throw error;
   state._produtosCacheCadastro = data || [];
   return state._produtosCacheCadastro;
 }
@@ -102,14 +122,19 @@ async function getVendasMes(mesRef, forceReload = false) {
   const ultimoDia = new Date(a, m, 0).getDate();
   const end = mesRef + '-' + String(ultimoDia).padStart(2, '0');
 
-  // Overlap: periodo_fim >= start AND periodo_ini <= end
-  const { data, error } = await session.sb
-    .from('vendas_itens_produto_cliente_mom')
-    .select('filial_id, periodo_ini, periodo_fim, produto_codigo, cliente_norm, vendedor_id, valor, qtd, produto_descricao')
-    .gte('periodo_fim', start)
-    .lte('periodo_ini', end);
+  const data = await fetchAllPaginado(() =>
+    session.sb
+      .from('vendas_itens_produto_cliente_mom')
+      .select('filial_id, periodo_ini, periodo_fim, produto_codigo, cliente_norm, vendedor_id, valor, qtd, produto_descricao')
+      .gte('periodo_fim', start)
+      .lte('periodo_ini', end)
+      .order('periodo_ini', { ascending: true })
+      .order('periodo_fim', { ascending: true })
+      .order('produto_codigo', { ascending: true })
+      .order('cliente_norm', { ascending: true })
+      .order('vendedor_id', { ascending: true })
+  );
 
-  if (error) throw error;
   state._produtosCacheVendas[mesRef] = data || [];
   return state._produtosCacheVendas[mesRef];
 }
@@ -254,7 +279,7 @@ function computeDados(cadastro, vendasAt, vendasAnt, mesRef, mesAnt) {
     const mapCli = valorPorCliPorProd[p.codigo];
     if (!mapCli) return false;
     const vals = Object.values(mapCli);
-    if (vals.length < 2) return true; // 1 cliente só = concentração total
+    if (vals.length < 2) return true;
     const maxVal = Math.max(...vals);
     return (maxVal / p.valor) > 0.8;
   }).slice(0, 10);
@@ -511,7 +536,6 @@ function bindEventos(container, dados, cadastro, mesRef, meses) {
     toast('🔄 Produtos atualizados.');
   };
 
-  // Filtros
   const tbody = document.getElementById('prod-tbody');
   const countEl = document.getElementById('prod-count');
   const inputs = ['prod-busca', 'prod-grupo', 'prod-fabricante', 'prod-status'];
@@ -543,7 +567,6 @@ function bindEventos(container, dados, cadastro, mesRef, meses) {
 
   aplicarFiltros();
 
-  // Click em linha → Produto 360
   tbody.addEventListener('click', e => {
     const tr = e.target.closest('tr[data-codigo]');
     if (!tr) return;
@@ -552,7 +575,6 @@ function bindEventos(container, dados, cadastro, mesRef, meses) {
     if (prod) abrirProduto360(prod, mesRef);
   });
 
-  // Click em alerta → Produto 360
   container.querySelectorAll('[data-prod-alerta]').forEach(el => {
     el.onclick = () => {
       const prod = dados.ranking.find(p => p.codigo === el.dataset.prodAlerta);
@@ -565,7 +587,8 @@ function renderRankingRows(lista) {
   if (lista.length === 0) {
     return '<tr><td colspan="10" style="text-align:center; padding:24px; color:#888;">Nenhum produto com esses filtros.</td></tr>';
   }
-  return lista.map(p => {
+  const visivel = lista.slice(0, 500);
+  return visivel.map(p => {
     const corCurva = p.curva === 'A' ? 'var(--af-verde)' : p.curva === 'B' ? 'var(--af-amarelo)' : '#64748b';
     let statusBadge = '';
     if (p.status === 'cresceu') statusBadge = '<span class="badge ok">▲ Cresceu</span>';
@@ -648,18 +671,19 @@ async function abrirProduto360(produto, mesRef) {
 }
 
 async function carregarDadosProduto360(produto, mesRef) {
-  // Últimos 12 meses
   const [ano, mes] = mesRef.split('-').map(Number);
   const dIni = new Date(ano, mes - 12, 1);
   const mesIni = dIni.getFullYear() + '-' + String(dIni.getMonth() + 1).padStart(2, '0') + '-01';
 
-  const { data, error } = await session.sb
-    .from('vendas_itens_produto_cliente_mom')
-    .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd')
-    .eq('produto_codigo', produto.codigo)
-    .gte('periodo_fim', mesIni);
-
-  if (error) throw error;
+  const data = await fetchAllPaginado(() =>
+    session.sb
+      .from('vendas_itens_produto_cliente_mom')
+      .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd')
+      .eq('produto_codigo', produto.codigo)
+      .gte('periodo_fim', mesIni)
+      .order('periodo_fim', { ascending: true })
+      .order('cliente_norm', { ascending: true })
+  );
 
   const adminIds = ui.incluirAdministrativos
     ? new Set()
@@ -693,7 +717,6 @@ async function carregarDadosProduto360(produto, mesRef) {
   const mesesOrdenados = Object.keys(porMes).sort().reverse();
   const evolucao = mesesOrdenados.slice(0, 12).map(mk => ({ mes: mk, valor: porMes[mk] })).reverse();
 
-  // Clientes: nome real via state.clientes
   const clientesMap = {};
   (state.clientes || []).forEach(c => {
     if (c.nome) clientesMap[normalizarNomeCliente(c.nome)] = c;
@@ -713,7 +736,6 @@ async function carregarDadosProduto360(produto, mesRef) {
     })
     .sort((a, b) => b.valor - a.valor);
 
-  // Clientes que compravam e pararam (última compra <= 2 meses atrás)
   const hoje = isoDate(new Date());
   const pararam = topClientes.filter(c => {
     if (!c.ultima) return false;
@@ -721,7 +743,6 @@ async function carregarDadosProduto360(produto, mesRef) {
     return dias >= 60;
   });
 
-  // Cross-sell: clientes ativos da carteira que NUNCA compraram este produto
   const ativosCarteira = (state.clientes || []).filter(c => {
     if (!filialNoEscopo(c.filialId, ui.escopoAtual)) return false;
     if (ui.modoVendedor && c.vendedor !== ui.modoVendedor) return false;

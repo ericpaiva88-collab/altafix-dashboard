@@ -55,6 +55,21 @@ export function abrirModalImportacao331() {
   document.getElementById('pi-importar').onclick = () => _executarImportacao(modal);
 }
 
+async function fetchAllPaginado(buildQuery) {
+  const PAGE = 1000;
+  let all = [];
+  let from = 0;
+  while (true) {
+    const { data, error } = await buildQuery().range(from, from + PAGE - 1);
+    if (error) throw error;
+    if (!data || data.length === 0) break;
+    all.push(...data);
+    if (data.length < PAGE) break;
+    from += PAGE;
+  }
+  return all;
+}
+
 async function _executarImportacao(modal) {
   const fileInt = document.getElementById('pi-file-int')?.files?.[0];
   const fileFab = document.getElementById('pi-file-fab')?.files?.[0];
@@ -117,12 +132,16 @@ async function _executarImportacao(modal) {
 
     statusEl.textContent = 'Verificando produtos que saíram do catálogo...';
     const codigosAtuais = new Set(produtosFinal.map(p => p.codigo_interno));
-    const { data: ativos } = await session.sb
-      .from('produtos_cadastro')
-      .select('codigo_interno')
-      .eq('ativo', true);
 
-    const paraInativar = (ativos || [])
+    const ativosRows = await fetchAllPaginado(() =>
+      session.sb
+        .from('produtos_cadastro')
+        .select('codigo_interno')
+        .eq('ativo', true)
+        .order('codigo_interno', { ascending: true })
+    );
+
+    const paraInativar = (ativosRows || [])
       .map(a => a.codigo_interno)
       .filter(c => !codigosAtuais.has(c));
 
