@@ -5,6 +5,7 @@
 import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, fmtDataBR, isoDate, diffDias, normalizarNomeCliente, toast } from '../utils.js';
 import { imprimirHTML } from './painel.js';
+import { criarIndiceClientes, resolverClienteDaLigacao, compararLigacoesRecentePrimeiro } from '../calc.js';
 
 function garantirEstilosC360() {
   if (document.getElementById('c360-styles')) return;
@@ -73,10 +74,11 @@ export function abrirCliente360(clienteId) {
     .slice(0, 5);
 
   // Ligações
-  const ligacoes = (state.ligacoes || []).filter(l =>
-    normalizarNomeCliente(l.empresa || '') === norm || l.cliente_norm === norm
-  );
-  ligacoes.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
+  // Mesma regra de identificação da Agenda (código, nome com/sem número/CPF). Antes só achava
+  // a ligação quando o nome era idêntico, e perdia as antigas sem código.
+  const idxCli = criarIndiceClientes(state.clientes);
+  const ligacoes = (state.ligacoes || []).filter(l => resolverClienteDaLigacao(l, idxCli) === cli);
+  ligacoes.sort(compararLigacoesRecentePrimeiro);
   const ligacoesRecentes = ligacoes.slice(0, 5);
   const observacoes = ligacoes.filter(l => l.obs && l.obs.trim()).slice(0, 8);
 
@@ -190,6 +192,8 @@ export function abrirCliente360(clienteId) {
   };
   mc.querySelector('[data-c360="ligar"]').onclick = () => {
     if (!window._abrirModalLigacao) return;
+    // fecha a ficha antes: os dois modais têm o mesmo z-index e o da ligação podia abrir ATRÁS dela
+    modal.classList.remove('show');
     window._abrirModalLigacao(null, {
       empresa: cli.nome,
       codigo: cli.codigo || '',

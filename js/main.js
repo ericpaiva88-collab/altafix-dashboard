@@ -13,6 +13,7 @@ import { renderProdutos } from './views/produtos.js';
 import { renderLigacoes, abrirModalLigacao } from './views/ligacoes.js';
 import { setupConfig, renderConfig, renderTudo } from './views/config.js';
 import { renderAnalise } from './views/analise.js';
+import { abrirCliente360 } from './views/cliente360.js';
 
 export function parseEscopo(str) {
   if (!str || str === 'ALL') return { tipo: 'all' };
@@ -72,6 +73,7 @@ window._popularEscopoSelect = popularEscopoSelect;
 window._popularModoVendedor = popularModoVendedor;
 window._abrirWhatsApp = abrirWhatsAppCliente;
 window._abrirModalLigacao = abrirModalLigacao;
+window._abrirCliente360 = abrirCliente360;
 window._renderTudo = renderTudo;
 window._renderPainel = renderPainel;
 window._renderAnalise = renderAnalise;
