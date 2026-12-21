@@ -68,8 +68,18 @@ export async function sbSessaoAtual() {
 }
 
 // ============================================================
-// PAGINAÇÃO E FETCH
+// PAGINAÇÃO E FETCH (com ordenação multi-coluna)
 // ============================================================
+
+function aplicarOrder(q, orderSpec) {
+  if (!orderSpec) return q;
+  const lista = Array.isArray(orderSpec) ? orderSpec : [orderSpec];
+  let query = q;
+  lista.forEach(o => {
+    if (o && o.column) query = query.order(o.column, o.options || {});
+  });
+  return query;
+}
 
 export async function sbFetchAll(table, opts) {
   opts = opts || {};
@@ -81,7 +91,7 @@ export async function sbFetchAll(table, opts) {
       .select(opts.select || '*', { count: 'exact' })
       .range(0, pageSize - 1);
 
-    if (opts.order) q0 = q0.order(opts.order.column, opts.order.options || {});
+    q0 = aplicarOrder(q0, opts.order);
     if (opts.eq) Object.keys(opts.eq).forEach(k => { q0 = q0.eq(k, opts.eq[k]); });
 
     const r0 = await q0;
@@ -101,7 +111,7 @@ export async function sbFetchAll(table, opts) {
         .from(table)
         .select(opts.select || '*')
         .range(i * pageSize, (i + 1) * pageSize - 1);
-      if (opts.order) q = q.order(opts.order.column, opts.order.options || {});
+      q = aplicarOrder(q, opts.order);
       if (opts.eq) Object.keys(opts.eq).forEach(k => { q = q.eq(k, opts.eq[k]); });
       promessas.push(q);
     }
@@ -133,27 +143,42 @@ export async function sbCarregarTudo(lite = false) {
   };
 
   const promessas = [];
-  
-  promessas.push(['filiais',            sbFetchAll('filiais', { order: { column: 'nome' } })]);
-  promessas.push(['grupos',             sbFetchAll('grupos', { order: { column: 'nome' } })]);
-  promessas.push(['vendedores',         sbFetchAll('vendedores', { order: { column: 'nome' } })]);
-  promessas.push(['clientes',           sbFetchAll('clientes', { order: { column: 'nome' } })]);
-  promessas.push(['lancamentos',        sbFetchAll('lancamentos', { order: { column: 'data', options: { ascending: false } } })]);
-  promessas.push(['metas',              sbFetchAll('metas')]);
-  promessas.push(['config',             sbFetchAll('config')]);
-  promessas.push(['ligacoes',           sbFetchAll('ligacoes', { order: { column: 'id' } })]);
-  promessas.push(['notas_1a1',          sbFetchAll('notas_1a1')]);
-  promessas.push(['planos_acao',        sbFetchAll('planos_acao')]);
+
+  promessas.push(['filiais',            sbFetchAll('filiais', { order: [{ column: 'nome' }, { column: 'id' }] })]);
+  promessas.push(['grupos',             sbFetchAll('grupos', { order: [{ column: 'nome' }, { column: 'id' }] })]);
+  promessas.push(['vendedores',         sbFetchAll('vendedores', { order: [{ column: 'nome' }, { column: 'id' }] })]);
+  promessas.push(['clientes',           sbFetchAll('clientes', { order: [{ column: 'nome' }, { column: 'id' }] })]);
+  promessas.push(['lancamentos',        sbFetchAll('lancamentos', { order: [{ column: 'data', options: { ascending: false } }, { column: 'id' }] })]);
+  promessas.push(['metas',              sbFetchAll('metas', { order: [{ column: 'id' }] })]);
+  promessas.push(['config',             sbFetchAll('config', { order: [{ column: 'chave' }] })]);
+  promessas.push(['ligacoes',           sbFetchAll('ligacoes', { order: [{ column: 'id' }] })]);
+  promessas.push(['notas_1a1',          sbFetchAll('notas_1a1', { order: [{ column: 'id' }] })]);
+  promessas.push(['planos_acao',        sbFetchAll('planos_acao', { order: [{ column: 'id' }] })]);
 
   if (!lite) {
-    promessas.push(['produtos',           sbFetchAll('produtos', { order: { column: 'codigo' } })]);
-    promessas.push(['comparativo',        sbFetchAll('comparativo')]);
-    promessas.push(['cidades',            sbFetchAll('cidades')]);
-    promessas.push(['acoes_tratadas',     sbFetchAll('acoes_tratadas')]);
-    promessas.push(['produtos_mes',       sbFetchAll('produtos_mes', { order: { column: 'mes', options: { ascending: false } } })]);
-    promessas.push(['vendas_itens', sbFetchAll('vendas_itens_mom', { order: { column: 'periodo_fim', options: { ascending: false } } })]);
-    promessas.push(['ligacoes_vendas',    sbFetchAll('ligacoes_vendas')]);
-    promessas.push(['clientes_importacoes', sbFetchAll('clientes_importacoes', { order: { column: 'periodo_fim', options: { ascending: false } } })]);
+    promessas.push(['produtos',           sbFetchAll('produtos', { order: [{ column: 'codigo' }, { column: 'filial_id' }, { column: 'id' }] })]);
+    promessas.push(['comparativo',        sbFetchAll('comparativo', { order: [{ column: 'id' }] })]);
+    promessas.push(['cidades',            sbFetchAll('cidades', { order: [{ column: 'id' }] })]);
+    promessas.push(['acoes_tratadas',     sbFetchAll('acoes_tratadas', { order: [{ column: 'acao_id' }] })]);
+    promessas.push(['produtos_mes',       sbFetchAll('produtos_mes', { order: [
+      { column: 'mes', options: { ascending: false } },
+      { column: 'filial_id' },
+      { column: 'codigo' }
+    ] })]);
+    promessas.push(['vendas_itens',       sbFetchAll('vendas_itens_mom', { order: [
+      { column: 'periodo_fim', options: { ascending: false } },
+      { column: 'periodo_ini', options: { ascending: false } },
+      { column: 'filial_id' },
+      { column: 'cliente_norm' },
+      { column: 'vendedor_id' }
+    ] })]);
+    promessas.push(['ligacoes_vendas',    sbFetchAll('ligacoes_vendas', { order: [{ column: 'id' }] })]);
+    promessas.push(['clientes_importacoes', sbFetchAll('clientes_importacoes', { order: [
+      { column: 'periodo_fim', options: { ascending: false } },
+      { column: 'periodo_ini', options: { ascending: false } },
+      { column: 'filial_id' },
+      { column: 'cliente_norm' }
+    ] })]);
   }
 
   const resultados = await Promise.allSettled(promessas.map(p => p[1]));
@@ -377,12 +402,12 @@ export async function sbTransferirCarteira(origemId, destinoId, filialId) {
 }
 
 // ============================================================
-// A MÁGICA DO CRUZAMENTO DE CÓDIGO ESTÁ AQUI
+// CRUZAMENTO DE CÓDIGO E IMPORTAÇÃO
 // ============================================================
+
 export async function sbUpsertCadastroClientes(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
-  
-  // Deduplica para garantir que o próprio arquivo não envie o mesmo código duas vezes
+
   const dedup = {};
   lista.forEach(c => {
     if (!c.codigo) return;
@@ -394,7 +419,7 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
       cnpj: c.cnpj,
       telefone: c.telefone,
       cidade: c.cidade,
-      vendedor_id: null, // O 324 preencherá isso depois
+      vendedor_id: null,
       valor_total: 0,
       num_compras: 0,
       ultima_compra: null,
@@ -407,16 +432,10 @@ export async function sbUpsertCadastroClientes(lista, filialId) {
   const payload = Object.values(dedup);
   let total = 0;
 
-  // Envia em lotes de 500 usando o Código como chave de conflito
   for (let i = 0; i < payload.length; i += 500) {
     const chunk = payload.slice(i, i + 500);
-    
-    // O onConflict usa a chave composta que criamos no banco
     const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'filial_id,codigo' });
-    
-    if (r.error) {
-      throw new Error('Erro ao salvar cadastro de clientes: ' + r.error.message);
-    }
+    if (r.error) throw new Error('Erro ao salvar cadastro de clientes: ' + r.error.message);
     total += chunk.length;
   }
 
@@ -436,8 +455,7 @@ export function construirMapaVendedores() {
 
 export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
   if (!lista || lista.length === 0) return 0;
-  
-  // 1. Salva o histórico em 'clientes_importacoes'
+
   const porPeriodo = {};
   lista.forEach(c => {
     const pIni = c.periodoIni || '';
@@ -484,27 +502,36 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     }
   }
 
-  // 2. Agrupa os dados pelo ID ÚNICO do cliente
-  const existentes = await sbFetchAll('clientes', { eq: { filial_id: filialId } });
+  const existentes = await sbFetchAll('clientes', {
+    eq: { filial_id: filialId },
+    order: [{ column: 'nome' }, { column: 'id' }]
+  });
   const mapaClientes = {};
   (existentes.data || []).forEach(c => {
     mapaClientes[normalizarNomeCliente(c.nome || '')] = c;
   });
 
-  const todas = await sbFetchAll('clientes_importacoes', { eq: { filial_id: filialId }, order: { column: 'periodo_fim', options: { ascending: false } } });
-  
+  const todas = await sbFetchAll('clientes_importacoes', {
+    eq: { filial_id: filialId },
+    order: [
+      { column: 'periodo_fim', options: { ascending: false } },
+      { column: 'periodo_ini', options: { ascending: false } },
+      { column: 'cliente_norm' }
+    ]
+  });
+
   const agregadoPorId = {};
-  
+
   (todas.data || []).forEach(row => {
     const norm = row.cliente_norm;
     const cli = mapaClientes[norm];
-    if (!cli) return; // Se não achou no cadastro, ignora
+    if (!cli) return;
 
     if (!agregadoPorId[cli.id]) {
       agregadoPorId[cli.id] = {
         id: cli.id,
         filial_id: cli.filial_id || filialId,
-        nome: cli.nome || row.nome || 'Cliente Sem Nome', // Trava para evitar erro de NULL
+        nome: cli.nome || row.nome || 'Cliente Sem Nome',
         codigo: cli.codigo || row.codigo,
         vendedor_id: cli.vendedor_id,
         valor_total: 0,
@@ -517,7 +544,7 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
         _periodos: []
       };
     }
-    
+
     const a = agregadoPorId[cli.id];
     a.valor_total += Number(row.valor) || 0;
     a.num_compras += Number(row.num_compras) || 0;
@@ -585,13 +612,10 @@ export async function sbUpsertClientes(lista, filialId, vendedoresMap) {
     });
   });
 
-  // 3. Atualiza a tabela principal 'clientes'
   for (let i = 0; i < paraAtualizar.length; i += 500) {
     const chunk = paraAtualizar.slice(i, i + 500);
     const r = await session.sb.from('clientes').upsert(chunk, { onConflict: 'id' });
-    if (r.error) {
-      throw new Error('Erro ao atualizar as métricas de vendas dos clientes: ' + r.error.message);
-    }
+    if (r.error) throw new Error('Erro ao atualizar as métricas de vendas dos clientes: ' + r.error.message);
   }
 
   return paraAtualizar.length;
@@ -617,7 +641,14 @@ export async function sbUpsertProdutos(lista, filialId) {
     }
   });
 
-  const pm = await sbFetchAll('produtos_mes', { select: 'codigo, descricao, fabricante, curva', eq: { filial_id: filialId }, order: { column: 'mes', options: { ascending: false } } });
+  const pm = await sbFetchAll('produtos_mes', {
+    select: 'codigo, descricao, fabricante, curva',
+    eq: { filial_id: filialId },
+    order: [
+      { column: 'mes', options: { ascending: false } },
+      { column: 'codigo' }
+    ]
+  });
   const mapaPM = {};
   (pm.data || []).forEach(p => {
     if (!mapaPM[p.codigo]) mapaPM[p.codigo] = { descricao: null, fabricante: null, curva: null };
@@ -626,8 +657,12 @@ export async function sbUpsertProdutos(lista, filialId) {
     if (p.curva && !mapaPM[p.codigo].curva) mapaPM[p.codigo].curva = p.curva;
   });
 
-  const existentes = await session.sb.from('produtos').select('codigo, curva, estoque_atual, estoque_minimo, fabricante').eq('filial_id', filialId);
-  if (existentes.error) throw new Error('produtos select: ' + existentes.error.message);
+  const existentes = await sbFetchAll('produtos', {
+    select: 'id, codigo, curva, estoque_atual, estoque_minimo, fabricante',
+    eq: { filial_id: filialId },
+    order: [{ column: 'codigo' }, { column: 'id' }]
+  });
+  if (existentes.error) throw new Error('produtos select: ' + existentes.error);
   const mapaAnt = {};
   (existentes.data || []).forEach(p => { mapaAnt[p.codigo] = p; });
 
@@ -798,8 +833,12 @@ export async function sbAplicarEstoqueABC(lista, filialId) {
   if (!lista || lista.length === 0) return 0;
   if (!filialId) throw new Error('sbAplicarEstoqueABC: filialId é obrigatório');
 
-  const todos = await session.sb.from('produtos').select('id, codigo').eq('filial_id', filialId);
-  if (todos.error) throw new Error('produtos select: ' + todos.error.message);
+  const todos = await sbFetchAll('produtos', {
+    select: 'id, codigo',
+    eq: { filial_id: filialId },
+    order: [{ column: 'codigo' }, { column: 'id' }]
+  });
+  if (todos.error) throw new Error('produtos select: ' + todos.error);
 
   const mapa = {};
   (todos.data || []).forEach(p => { mapa[p.codigo] = p.id; });
