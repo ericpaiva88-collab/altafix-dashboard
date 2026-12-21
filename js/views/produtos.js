@@ -267,6 +267,7 @@ function garantirEstilosProdutos() {
     }
     .p360-kpi .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .p360-kpi .vl { font-size: 15px; font-weight: 700; color: #0F172A; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .p360-kpi .sub { font-size: 10px; color: #94a3b8; margin-top: 2px; }
 
     .p360-item {
       padding: 8px 0;
@@ -286,11 +287,17 @@ function garantirEstilosProdutos() {
     .p360-btn { border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; padding: 3px 6px; font-size: 11px; cursor: pointer; line-height: 1; }
     .p360-btn:hover { background: #f1f5f9; }
 
-    .p360-evol-bar { display: flex; align-items: flex-end; gap: 6px; height: 120px; padding-top: 8px; overflow: hidden; }
-    .p360-evol-col { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; }
-    .p360-evol-fill { width: 100%; max-width: 34px; background: #0B0B0B; border-radius: 3px 3px 0 0; min-height: 3px; }
-    .p360-evol-lbl { font-size: 9px; color: #64748b; white-space: nowrap; }
-    .p360-evol-val { font-size: 9px; font-weight: 600; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    /* Evolução mensal (barras proporcionais + quantidade) */
+    .p360-evol-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .p360-evol-resumo { font-size: 11px; color: #64748b; font-weight: 500; }
+    .p360-evol-bar { display: flex; align-items: flex-end; gap: 8px; padding-top: 4px; overflow: hidden; }
+    .p360-evol-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+    .p360-evol-val { font-size: 10px; font-weight: 600; color: #334155; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .p360-evol-track { width: 100%; max-width: 44px; height: 90px; display: flex; align-items: flex-end; justify-content: center; }
+    .p360-evol-fill { width: 100%; background: #0B0B0B; border-radius: 4px 4px 0 0; min-height: 2px; transition: height .2s; }
+    .p360-evol-fill.zero { background: #cbd5e1; }
+    .p360-evol-lbl { font-size: 10px; color: #64748b; white-space: nowrap; }
+    .p360-evol-qtd { font-size: 9px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
     .p360-vazio { padding: 10px; color: #888; font-size: 12px; text-align: center; }
 
     @media (max-width: 760px) {
@@ -308,6 +315,7 @@ function garantirEstilosProdutos() {
       .p360-item .p360-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-end; }
       .pmix-label { width: 120px; }
       .pmix-val { display: none; }
+      .p360-evol-track { max-width: 30px; height: 72px; }
     }
   `;
   document.head.appendChild(style);
@@ -646,7 +654,7 @@ function buildHTML(d, meses) {
       </div>
     </div>
 
-    <!-- KPIs clicáveis (sem estouro) -->
+    <!-- KPIs clicáveis -->
     <div class="prod-kpi-grid">
       <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os produtos do mês">
         <div class="kpi-header">FATURAMENTO NO MÊS</div>
@@ -1005,7 +1013,6 @@ function renderTabela() {
 
 function atualizarMixAtivo() {
   const container = getContainer();
-  // Atualiza visual das barras
   container.querySelectorAll('[data-mix-campo]').forEach(el => {
     const campo = el.dataset.mixCampo;
     const valor = el.dataset.mixValor;
@@ -1018,7 +1025,6 @@ function atualizarMixAtivo() {
     }
   });
 
-  // Status + botão limpar nos cabeçalhos dos mixes
   const stGrupo = document.getElementById('mix-grupo-status');
   if (stGrupo) {
     if (_ui.grupo) {
@@ -1131,28 +1137,34 @@ function bindEventos(container, dados, meses) {
     };
   });
 
-  // Mix clicável (delegação — garante que funcione em qualquer re-render)
-  container.addEventListener('click', e => {
+  // Mix clicável — handler único (remove o anterior para não duplicar)
+  if (container._produtosMixHandler) {
+    container.removeEventListener('click', container._produtosMixHandler);
+  }
+  container._produtosMixHandler = (e) => {
     const bar = e.target.closest('[data-mix-campo]');
     if (!bar) return;
     const campo = bar.dataset.mixCampo;
     const valor = bar.dataset.mixValor;
+    const selG = document.getElementById('prod-filtro-grupo');
+    const selF = document.getElementById('prod-filtro-fabricante');
+
     if (campo === 'grupo') {
       _ui.grupo = (_ui.grupo === valor) ? '' : valor;
-      if (selGrupo) selGrupo.value = _ui.grupo;
+      if (selG) selG.value = _ui.grupo;
     } else {
       _ui.fabricante = (_ui.fabricante === valor) ? '' : valor;
-      if (selFab) selFab.value = _ui.fabricante;
+      if (selF) selF.value = _ui.fabricante;
     }
     _ui.page = 1;
     renderTabela();
 
-    // Feedback imediato: rola até o ranking para o gestor ver o resultado
     const card = document.getElementById('prod-ranking-card');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
     const ativoAgora = (campo === 'grupo' ? _ui.grupo : _ui.fabricante);
     if (ativoAgora) toast(`✓ Filtrado por ${campo === 'grupo' ? 'Grupo' : 'Fabricante'}: ${ativoAgora}`);
-  });
+  };
+  container.addEventListener('click', container._produtosMixHandler);
 
   // Alertas → Produto 360
   container.querySelectorAll('[data-open-prod]').forEach(el => {
@@ -1275,6 +1287,7 @@ async function carregarDadosProduto360(produto, mesRef) {
   });
 
   const porMes = {};
+  const porMesQtd = {};
   const porCliente = {};
   const compradoresSet = new Set();
 
@@ -1290,6 +1303,7 @@ async function carregarDadosProduto360(produto, mesRef) {
     const qtd = (Number(v.qtd) || 0) * f;
 
     porMes[mk] = (porMes[mk] || 0) + val;
+    porMesQtd[mk] = (porMesQtd[mk] || 0) + qtd;
 
     const cli = v.cliente_norm || '';
     if (cli) {
@@ -1307,7 +1321,7 @@ async function carregarDadosProduto360(produto, mesRef) {
   for (let i = 5; i >= 0; i--) {
     const d = new Date(ano, mes - 1 - i, 1);
     const mk = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-    evolucao.push({ mes: mk, valor: porMes[mk] || 0 });
+    evolucao.push({ mes: mk, valor: porMes[mk] || 0, qtd: porMesQtd[mk] || 0 });
   }
 
   const cliMap = clientesPorNormMap();
@@ -1380,21 +1394,34 @@ function renderAcoesCliente(c) {
 
 function renderProduto360Body(d, produto) {
   const kpiAtual = d.evolucao[d.evolucao.length - 1]?.valor || 0;
+  const kpiAtualQtd = d.evolucao[d.evolucao.length - 1]?.qtd || 0;
   const kpiAnt = d.evolucao[d.evolucao.length - 2]?.valor || 0;
   const varPct = kpiAnt > 0 ? ((kpiAtual - kpiAnt) / kpiAnt) * 100 : null;
 
+  const totalEvolVal = d.evolucao.reduce((s, x) => s + (x.valor || 0), 0);
+  const totalEvolQtd = d.evolucao.reduce((s, x) => s + (x.qtd || 0), 0);
+
   const maxEvol = Math.max(...d.evolucao.map(x => x.valor), 1);
+  const TRACK_H = 90;
+
   const evolHtml = `
+    <div class="p360-evol-head">
+      <span class="p360-evol-resumo">Total no período: <strong>${fmtBRL(totalEvolVal)}</strong> · <strong>${fmtNum(totalEvolQtd, 0)} un.</strong></span>
+    </div>
     <div class="p360-evol-bar">
       ${d.evolucao.map(x => {
-        const h = Math.max(3, (x.valor / maxEvol) * 95);
+        const barPx = x.valor > 0 ? Math.max(6, Math.round((x.valor / maxEvol) * (TRACK_H - 6))) : 2;
         const lbl = x.mes.slice(5, 7) + '/' + x.mes.slice(2, 4);
-        const valTxt = x.valor >= 1000 ? (x.valor / 1000).toFixed(1).replace('.', ',') + 'k' : (x.valor > 0 ? x.valor.toFixed(0) : '');
+        const valTxt = x.valor >= 1000 ? (x.valor / 1000).toFixed(1).replace('.', ',') + 'k' : (x.valor > 0 ? x.valor.toFixed(0) : '0');
+        const qtdTxt = x.qtd > 0 ? fmtNum(x.qtd, 0) + ' un.' : '0 un.';
         return `
-          <div class="p360-evol-col" title="${mesLabel(x.mes)}: ${fmtBRL(x.valor)}">
+          <div class="p360-evol-col" title="${mesLabel(x.mes)}: ${fmtBRL(x.valor)} · ${fmtNum(x.qtd, 0)} un.">
             <div class="p360-evol-val">${valTxt}</div>
-            <div class="p360-evol-fill" style="height:${h}%;"></div>
+            <div class="p360-evol-track">
+              <div class="p360-evol-fill ${x.valor <= 0 ? 'zero' : ''}" style="height:${barPx}px;"></div>
+            </div>
             <div class="p360-evol-lbl">${lbl}</div>
+            <div class="p360-evol-qtd">${qtdTxt}</div>
           </div>
         `;
       }).join('')}
@@ -1420,6 +1447,7 @@ function renderProduto360Body(d, produto) {
       <div class="p360-kpi">
         <div class="lbl">Faturamento no mês</div>
         <div class="vl">${fmtBRL(kpiAtual)}</div>
+        <div class="sub">${fmtNum(kpiAtualQtd, 0)} un. vendidas</div>
       </div>
       <div class="p360-kpi">
         <div class="lbl">Mês anterior</div>
