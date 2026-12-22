@@ -18,7 +18,7 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
 const PAGE_SIZE = 50;
 
 const _ui = {
-  mesRef: null,
+  periodo: null,
   busca: '',
   grupo: '',
   fabricante: '',
@@ -53,12 +53,33 @@ function dayNum(iso) {
   return Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
 }
 
-function fatorNoMes(pIni, pFim, mIni, mFim) {
+function somarDias(iso, n) {
+  if (!iso || iso.length < 10) return iso || '';
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + n));
+  return dt.getUTCFullYear() + '-' + String(dt.getUTCMonth() + 1).padStart(2, '0') + '-' + String(dt.getUTCDate()).padStart(2, '0');
+}
+
+function fmtDiaMes(iso) {
+  if (!iso || iso.length < 10) return iso || '';
+  return iso.slice(8, 10) + '/' + iso.slice(5, 7);
+}
+
+function inicioDaSemana(date) {
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  const day = d.getDay();
+  const diff = day === 0 ? -6 : 1 - day;
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+function fatorNoIntervalo(pIni, pFim, intIni, intFim) {
   if (!pIni) return 0;
   const pi = dayNum(pIni);
   const pf = dayNum(pFim || pIni);
-  const mi = dayNum(mIni);
-  const mf = dayNum(mFim);
+  const mi = dayNum(intIni);
+  const mf = dayNum(intFim);
   const ini = pi > mi ? pi : mi;
   const fim = pf < mf ? pf : mf;
   if (fim < ini) return 0;
@@ -78,13 +99,301 @@ function mesAnterior(mesRef) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 }
 
-function boundsDoMes(mesRef) {
-  const [a, m] = mesRef.split('-').map(Number);
-  const ultimoDia = new Date(a, m, 0).getDate();
-  return {
-    start: mesRef + '-01',
-    end: mesRef + '-' + String(ultimoDia).padStart(2, '0')
-  };
+// ------------------------------------------------------------
+// Geração de listas de períodos
+// ------------------------------------------------------------
+function gerarMeses() {
+  const hj = new Date();
+  const meses = [];
+  for (let i = 0; i < 12; i++) {
+    const d = new Date(hj.getFullYear(), hj.getMonth() - i, 1);
+    const val = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+    meses.push({ val, label: MESES[d.getMonth()] + ' / ' + d.getFullYear() });
+  }
+  return meses;
+}
+
+function gerarTrimestres() {
+  const hj = new Date();
+  const anoAtual = hj.getFullYear();
+  const qAtual = Math.ceil((hj.getMonth() + 1) / 3);
+  const qs = [];
+  let ano = anoAtual, q = qAtual;
+  for (let i = 0; i < 4; i++) {
+    qs.push({ val: ano + '-Q' + q, label: 'Q' + q + ' / ' + ano });
+    q--;
+    if (q < 1) { q = 4; ano--; }
+  }
+  return qs;
+}
+
+function gerarSemestres() {
+  const hj = new Date();
+  const anoAtual = hj.getFullYear();
+  const sAtual = hj.getMonth() < 6 ? 1 : 2;
+  const ss = [];
+  let ano = anoAtual, s = sAtual;
+  for (let i = 0; i < 4; i++) {
+    ss.push({ val: ano + '-S' + s, label: s + 'º Semestre / ' + ano });
+    if (s === 1) { s = 2; ano--; } else { s = 1; }
+  }
+  return ss;
+}
+
+function gerarSemanas() {
+  const hj = new Date();
+  const segAtual = inicioDaSemana(hj);
+  const semanas = [];
+  for (let i = 0; i < 6; i++) {
+    const seg = new Date(segAtual);
+    seg.setDate(seg.getDate() - i * 7);
+    const segIso = isoDate(seg);
+    const dom = new Date(seg);
+    dom.setDate(dom.getDate() + 6);
+    const domIso = isoDate(dom);
+    let lbl;
+    if (i === 0) lbl = 'Semana atual (' + fmtDiaMes(segIso) + '–' + fmtDiaMes(domIso) + ')';
+    else if (i === 1) lbl = 'Semana passada (' + fmtDiaMes(segIso) + '–' + fmtDiaMes(domIso) + ')';
+    else lbl = 'Semana ' + fmtDiaMes(segIso) + '–' + fmtDiaMes(domIso);
+    semanas.push({ val: 'W:' + segIso, label: lbl });
+  }
+  return semanas;
+}
+
+// ------------------------------------------------------------
+// Resolução do período selecionado
+// ------------------------------------------------------------
+function resolverPeriodoAtual() {
+  const p = _ui.periodo;
+  if (!p) return null;
+
+  if (p.tipo === 'mes') {
+    if (!p.valor) return null;
+    const mesRef = p.valor;
+    const [a, m] = mesRef.split('-').map(Number);
+    if (!a || !m) return null;
+    const ultDia = new Date(a, m, 0).getDate();
+    const ini = mesRef + '-01';
+    const fim = mesRef + '-' + String(ultDia).padStart(2, '0');
+    const mesAnt = mesAnterior(mesRef);
+    const [aA, mA] = mesAnt.split('-').map(Number);
+    const ultDiaA = new Date(aA, mA, 0).getDate();
+    return {
+      tipo: 'mes',
+      valor: mesRef,
+      ini, fim,
+      label: MESES[m - 1] + ' / ' + a,
+      labelCurto: MESES[m - 1].slice(0, 3) + '/' + a,
+      rotuloAtual: 'NO MÊS',
+      rotuloAnterior: 'MÊS ANTERIOR',
+      antIni: mesAnt + '-01',
+      antFim: mesAnt + '-' + String(ultDiaA).padStart(2, '0'),
+      antLabel: MESES[mA - 1] + ' / ' + aA,
+      antLabelCurto: MESES[mA - 1].slice(0, 3) + '/' + aA,
+      rotuloNoPeriodo: 'no mês',
+      evolucaoTipo: 'mes',
+    };
+  }
+  if (p.tipo === 'trimestre') {
+    if (!p.valor) return null;
+    const parts = p.valor.split('-Q');
+    const ano = parseInt(parts[0], 10);
+    const q = parseInt(parts[1], 10);
+    if (!ano || !q) return null;
+    const mIni = (q - 1) * 3 + 1;
+    const mFim = q * 3;
+    const ini = ano + '-' + String(mIni).padStart(2, '0') + '-01';
+    const ultDia = new Date(ano, mFim, 0).getDate();
+    const fim = ano + '-' + String(mFim).padStart(2, '0') + '-' + String(ultDia).padStart(2, '0');
+    let antAno = ano, antQ = q - 1;
+    if (antQ < 1) { antQ = 4; antAno--; }
+    const aMIni = (antQ - 1) * 3 + 1;
+    const aMFim = antQ * 3;
+    const antIni = antAno + '-' + String(aMIni).padStart(2, '0') + '-01';
+    const aUltDia = new Date(antAno, aMFim, 0).getDate();
+    const antFim = antAno + '-' + String(aMFim).padStart(2, '0') + '-' + String(aUltDia).padStart(2, '0');
+    return {
+      tipo: 'trimestre',
+      valor: p.valor,
+      ini, fim,
+      label: 'Q' + q + ' / ' + ano,
+      labelCurto: 'Q' + q + '/' + String(ano).slice(2),
+      rotuloAtual: 'NO TRIMESTRE',
+      rotuloAnterior: 'TRIMESTRE ANTERIOR',
+      antIni, antFim,
+      antLabel: 'Q' + antQ + ' / ' + antAno,
+      antLabelCurto: 'Q' + antQ + '/' + String(antAno).slice(2),
+      rotuloNoPeriodo: 'no trimestre',
+      evolucaoTipo: 'trimestre',
+    };
+  }
+  if (p.tipo === 'semestre') {
+    if (!p.valor) return null;
+    const parts = p.valor.split('-S');
+    const ano = parseInt(parts[0], 10);
+    const s = parseInt(parts[1], 10);
+    if (!ano || !s) return null;
+    const mIni = s === 1 ? 1 : 7;
+    const mFim = s === 1 ? 6 : 12;
+    const ini = ano + '-' + String(mIni).padStart(2, '0') + '-01';
+    const ultDia = new Date(ano, mFim, 0).getDate();
+    const fim = ano + '-' + String(mFim).padStart(2, '0') + '-' + String(ultDia).padStart(2, '0');
+    let antAno = ano, antS = s === 1 ? 2 : 1;
+    if (s === 1) antAno--;
+    const aMIni = antS === 1 ? 1 : 7;
+    const aMFim = antS === 1 ? 6 : 12;
+    const antIni = antAno + '-' + String(aMIni).padStart(2, '0') + '-01';
+    const aUltDia = new Date(antAno, aMFim, 0).getDate();
+    const antFim = antAno + '-' + String(aMFim).padStart(2, '0') + '-' + String(aUltDia).padStart(2, '0');
+    return {
+      tipo: 'semestre',
+      valor: p.valor,
+      ini, fim,
+      label: s + 'º Semestre / ' + ano,
+      labelCurto: 'S' + s + '/' + String(ano).slice(2),
+      rotuloAtual: 'NO SEMESTRE',
+      rotuloAnterior: 'SEMESTRE ANTERIOR',
+      antIni, antFim,
+      antLabel: antS + 'º Semestre / ' + antAno,
+      antLabelCurto: 'S' + antS + '/' + String(antAno).slice(2),
+      rotuloNoPeriodo: 'no semestre',
+      evolucaoTipo: 'semestre',
+    };
+  }
+  if (p.tipo === 'semana') {
+    if (!p.valor) return null;
+    const monStr = p.valor.startsWith('W:') ? p.valor.slice(2) : p.valor;
+    if (!monStr || monStr.length < 10) return null;
+    const ini = monStr;
+    const fim = somarDias(ini, 6);
+    const antIni = somarDias(ini, -7);
+    const antFim = somarDias(ini, -1);
+    return {
+      tipo: 'semana',
+      valor: p.valor,
+      ini, fim,
+      label: 'Semana ' + fmtDiaMes(ini) + '–' + fmtDiaMes(fim) + ' / ' + ini.slice(0, 4),
+      labelCurto: fmtDiaMes(ini) + '–' + fmtDiaMes(fim),
+      rotuloAtual: 'NA SEMANA',
+      rotuloAnterior: 'SEMANA ANTERIOR',
+      antIni, antFim,
+      antLabel: 'Semana ' + fmtDiaMes(antIni) + '–' + fmtDiaMes(antFim),
+      antLabelCurto: fmtDiaMes(antIni) + '–' + fmtDiaMes(antFim),
+      rotuloNoPeriodo: 'na semana',
+      evolucaoTipo: 'semana',
+    };
+  }
+  if (p.tipo === 'custom') {
+    if (!p.customIni || !p.customFim) return null;
+    if (p.customIni > p.customFim) return null;
+    const ini = p.customIni;
+    const fim = p.customFim;
+    const diffDays = diffDias(ini, fim);
+    const antFim = somarDias(ini, -1);
+    const antIni = somarDias(antFim, -diffDays);
+    return {
+      tipo: 'custom',
+      valor: 'custom',
+      ini, fim,
+      label: fmtDiaMes(ini) + '/' + ini.slice(0, 4) + ' – ' + fmtDiaMes(fim) + '/' + fim.slice(0, 4),
+      labelCurto: fmtDiaMes(ini) + '–' + fmtDiaMes(fim),
+      rotuloAtual: 'NO PERÍODO',
+      rotuloAnterior: 'PERÍODO ANTERIOR',
+      antIni, antFim,
+      antLabel: fmtDiaMes(antIni) + '/' + antIni.slice(0, 4) + ' – ' + fmtDiaMes(antFim) + '/' + antFim.slice(0, 4),
+      antLabelCurto: fmtDiaMes(antIni) + '–' + fmtDiaMes(antFim),
+      rotuloNoPeriodo: 'no período',
+      evolucaoTipo: 'mes',
+    };
+  }
+  return null;
+}
+
+function gerarBucketsEvolucao(per) {
+  const buckets = [];
+  if (per.evolucaoTipo === 'semana') {
+    for (let i = 7; i >= 0; i--) {
+      const seg = somarDias(per.ini, -7 * i);
+      const dom = somarDias(seg, 6);
+      buckets.push({
+        ini: seg, fim: dom,
+        _iniDay: dayNum(seg), _fimDay: dayNum(dom),
+        label: 'Semana ' + fmtDiaMes(seg) + '–' + fmtDiaMes(dom),
+        labelCurto: fmtDiaMes(seg),
+      });
+    }
+    return buckets;
+  }
+  if (per.evolucaoTipo === 'trimestre') {
+    const parts = per.valor.split('-Q');
+    let ano = parseInt(parts[0], 10);
+    let q = parseInt(parts[1], 10);
+    const list = [];
+    for (let i = 0; i < 4; i++) {
+      list.push({ ano, q });
+      q--;
+      if (q < 1) { q = 4; ano--; }
+    }
+    list.reverse();
+    list.forEach(({ ano, q }) => {
+      const mIni = (q - 1) * 3 + 1;
+      const mFim = q * 3;
+      const ini = ano + '-' + String(mIni).padStart(2, '0') + '-01';
+      const ultDia = new Date(ano, mFim, 0).getDate();
+      const fim = ano + '-' + String(mFim).padStart(2, '0') + '-' + String(ultDia).padStart(2, '0');
+      buckets.push({
+        ini, fim,
+        _iniDay: dayNum(ini), _fimDay: dayNum(fim),
+        label: 'Q' + q + ' / ' + ano,
+        labelCurto: 'Q' + q + '/' + String(ano).slice(2),
+      });
+    });
+    return buckets;
+  }
+  if (per.evolucaoTipo === 'semestre') {
+    const parts = per.valor.split('-S');
+    let ano = parseInt(parts[0], 10);
+    let s = parseInt(parts[1], 10);
+    const list = [];
+    for (let i = 0; i < 4; i++) {
+      list.push({ ano, s });
+      if (s === 1) { s = 2; ano--; } else { s = 1; }
+    }
+    list.reverse();
+    list.forEach(({ ano, s }) => {
+      const mIni = s === 1 ? 1 : 7;
+      const mFim = s === 1 ? 6 : 12;
+      const ini = ano + '-' + String(mIni).padStart(2, '0') + '-01';
+      const ultDia = new Date(ano, mFim, 0).getDate();
+      const fim = ano + '-' + String(mFim).padStart(2, '0') + '-' + String(ultDia).padStart(2, '0');
+      buckets.push({
+        ini, fim,
+        _iniDay: dayNum(ini), _fimDay: dayNum(fim),
+        label: s + 'º Semestre / ' + ano,
+        labelCurto: 'S' + s + '/' + String(ano).slice(2),
+      });
+    });
+    return buckets;
+  }
+  const [ano, mes] = per.fim.split('-').map(Number);
+  const list = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(ano, mes - 1 - i, 1);
+    list.push({ ano: d.getFullYear(), mes: d.getMonth() + 1 });
+  }
+  list.forEach(({ ano, mes }) => {
+    const mk = ano + '-' + String(mes).padStart(2, '0');
+    const ultDia = new Date(ano, mes, 0).getDate();
+    const ini = mk + '-01';
+    const fim = mk + '-' + String(ultDia).padStart(2, '0');
+    buckets.push({
+      ini, fim,
+      _iniDay: dayNum(ini), _fimDay: dayNum(fim),
+      label: MESES[mes - 1] + ' / ' + ano,
+      labelCurto: MESES[mes - 1].slice(0, 3) + '/' + String(ano).slice(2),
+    });
+  });
+  return buckets;
 }
 
 // ------------------------------------------------------------
@@ -95,7 +404,6 @@ function garantirEstilosProdutos() {
   const style = document.createElement('style');
   style.id = 'produtos-styles';
   style.textContent = `
-    /* KPIs sem vazamento */
     .prod-kpi-grid {
       display: grid;
       grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -106,102 +414,54 @@ function garantirEstilosProdutos() {
     @media (max-width: 820px)  { .prod-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 520px)  { .prod-kpi-grid { grid-template-columns: 1fr; } }
 
-    .prod-kpi-card {
-      overflow: hidden;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      cursor: pointer;
-      transition: transform .1s, box-shadow .1s;
-    }
+    .prod-kpi-card { overflow: hidden; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; cursor: pointer; transition: transform .1s, box-shadow .1s; }
     .prod-kpi-card:hover { transform: translateY(-2px); box-shadow: 0 4px 12px rgba(0,0,0,.06); }
     .prod-kpi-card .kpi-header { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .prod-kpi-card .kpi-value { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
     .prod-kpi-card .kpi-hint { font-size: 11px; line-height: 1.3; overflow: hidden; }
 
-    .prod-kpi-money .kpi-value {
-      font-size: clamp(17px, 1.5vw, 22px) !important;
-      line-height: 1.2 !important;
-      white-space: nowrap !important;
-      letter-spacing: -0.3px;
-    }
-    .prod-kpi-num .kpi-value {
-      font-size: clamp(20px, 1.7vw, 26px) !important;
-      line-height: 1.15 !important;
-      white-space: nowrap !important;
-    }
+    .prod-kpi-money .kpi-value { font-size: clamp(17px, 1.5vw, 22px) !important; line-height: 1.2 !important; white-space: nowrap !important; letter-spacing: -0.3px; }
+    .prod-kpi-num .kpi-value { font-size: clamp(20px, 1.7vw, 26px) !important; line-height: 1.15 !important; white-space: nowrap !important; }
     .prod-kpi-top .kpi-value {
-      font-size: 14px !important;
-      line-height: 1.3 !important;
-      white-space: normal !important;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-      word-break: break-word;
-      min-height: 2.6em;
+      font-size: 14px !important; line-height: 1.3 !important;
+      white-space: normal !important; display: -webkit-box;
+      -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+      overflow: hidden; word-break: break-word; min-height: 2.6em;
     }
 
-    /* Chips de filtro */
     .prod-chip-row { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-    .prod-chip {
-      padding: 5px 10px; border-radius: 999px; border: 1px solid #cbd5e1;
-      background: #fff; font-size: 12px; font-weight: 600; color: #475569;
-      cursor: pointer; white-space: nowrap;
-    }
+    .prod-chip { padding: 5px 10px; border-radius: 999px; border: 1px solid #cbd5e1; background: #fff; font-size: 12px; font-weight: 600; color: #475569; cursor: pointer; white-space: nowrap; }
     .prod-chip:hover { background: #f8fafc; }
     .prod-chip.active { background: #0B0B0B; color: #fff; border-color: #0B0B0B; }
     .prod-chip .cnt { opacity: .75; font-weight: 400; margin-left: 4px; }
 
-    /* Mix clicável e com destaque real */
     .prod-mix-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; margin-bottom: 16px; }
     @media (max-width: 900px) { .prod-mix-grid { grid-template-columns: 1fr; } }
 
     .pmix-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
-    .pmix-clear {
-      font-size: 11px; color: #dc2626; background: #fee2e2; border: 1px solid #fecaca;
-      padding: 2px 8px; border-radius: 999px; cursor: pointer; font-weight: 600;
-    }
-    .pmix-bar {
-      display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px;
-      cursor: pointer; border-radius: 6px; border: 1px solid transparent; transition: background .1s;
-    }
+    .pmix-clear { font-size: 11px; color: #dc2626; background: #fee2e2; border: 1px solid #fecaca; padding: 2px 8px; border-radius: 999px; cursor: pointer; font-weight: 600; }
+    .pmix-bar { display: flex; align-items: center; gap: 8px; padding: 6px 8px; font-size: 12px; cursor: pointer; border-radius: 6px; border: 1px solid transparent; transition: background .1s; }
     .pmix-bar:hover { background: #f1f5f9; }
-    .pmix-bar.active {
-      background: #0F172A; color: #fff; border-color: #0F172A;
-    }
-    .pmix-bar.active .pmix-label,
-    .pmix-bar.active .pmix-pct,
-    .pmix-bar.active .pmix-val { color: #fff !important; }
+    .pmix-bar.active { background: #0F172A; color: #fff; border-color: #0F172A; }
+    .pmix-bar.active .pmix-label, .pmix-bar.active .pmix-pct, .pmix-bar.active .pmix-val { color: #fff !important; }
     .pmix-bar.active .pmix-track { background: rgba(255,255,255,0.25); }
     .pmix-bar.active .pmix-fill { background: #38bdf8; }
-
     .pmix-label { width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; font-weight: 500; }
     .pmix-track { flex: 1; height: 8px; background: #f1f5f9; border-radius: 4px; overflow: hidden; min-width: 50px; }
     .pmix-fill { height: 100%; background: #0B0B0B; border-radius: 4px; }
     .pmix-pct { width: 50px; text-align: right; font-weight: 600; white-space: nowrap; }
     .pmix-val { width: 92px; text-align: right; color: #64748b; white-space: nowrap; }
 
-    /* Alertas */
     .prod-alert-col { min-width: 0; }
-    .prod-alert-item {
-      display: flex; justify-content: space-between; gap: 8px; padding: 6px 4px;
-      border-bottom: 1px solid #f1f5f9; font-size: 12px; cursor: pointer; border-radius: 4px;
-    }
+    .prod-alert-item { display: flex; justify-content: space-between; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #f1f5f9; font-size: 12px; cursor: pointer; border-radius: 4px; }
     .prod-alert-item:hover { background: #f8fafc; }
     .prod-alert-item:last-child { border-bottom: none; }
     .prod-alert-item .nome { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155; }
     .prod-alert-item .val { font-weight: 600; white-space: nowrap; }
 
-    /* Tabela */
     .prod-table-wrap { overflow-x: auto; }
     .prod-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-    .prod-table th {
-      text-align: left; padding: 10px 8px; background: #f8fafc;
-      border-bottom: 2px solid #e2e8f0; font-size: 11px; color: #64748b;
-      white-space: nowrap; cursor: pointer; user-select: none;
-    }
+    .prod-table th { text-align: left; padding: 10px 8px; background: #f8fafc; border-bottom: 2px solid #e2e8f0; font-size: 11px; color: #64748b; white-space: nowrap; cursor: pointer; user-select: none; }
     .prod-table th.num, .prod-table td.num { text-align: right; white-space: nowrap; }
     .prod-table td { padding: 9px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: middle; }
     .prod-table tbody tr { cursor: pointer; }
@@ -211,73 +471,19 @@ function garantirEstilosProdutos() {
     .prod-pag { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid #f1f5f9; font-size: 12px; color: #64748b; flex-wrap: wrap; gap: 8px; }
     .prod-pag-btns { display: flex; gap: 6px; align-items: center; }
 
-    /* Produto 360 — sem scroll horizontal e responsivo */
-    .p360-modal-content {
-      width: 95vw;
-      max-width: 980px;
-      height: 88vh;
-      padding: 0;
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .p360-header {
-      padding: 14px 20px;
-      border-bottom: 1px solid #e2e8f0;
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .p360-scroll {
-      padding: 16px 20px;
-      overflow-y: auto;
-      overflow-x: hidden;
-      flex: 1;
-      min-width: 0;
-    }
-    .p360-grid {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: 16px;
-    }
-    .p360-card {
-      background: #F8FAFC;
-      border: 1px solid #E2E8F0;
-      border-radius: 8px;
-      padding: 14px;
-      min-width: 0;
-      overflow: hidden;
-    }
+    .p360-modal-content { width: 95vw; max-width: 980px; height: 88vh; padding: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .p360-header { padding: 14px 20px; border-bottom: 1px solid #e2e8f0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .p360-scroll { padding: 16px 20px; overflow-y: auto; overflow-x: hidden; flex: 1; min-width: 0; }
+    .p360-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+    .p360-card { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 14px; min-width: 0; overflow: hidden; }
     .p360-title { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 10px; text-transform: uppercase; letter-spacing: .3px; }
-    .p360-kpi-row {
-      display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 10px;
-      margin-bottom: 16px;
-    }
-    .p360-kpi {
-      background: #F8FAFC;
-      border: 1px solid #E2E8F0;
-      border-radius: 8px;
-      padding: 10px 12px;
-      min-width: 0;
-      overflow: hidden;
-    }
+    .p360-kpi-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .p360-kpi { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 8px; padding: 10px 12px; min-width: 0; overflow: hidden; }
     .p360-kpi .lbl { font-size: 10px; color: #64748b; text-transform: uppercase; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .p360-kpi .vl { font-size: 15px; font-weight: 700; color: #0F172A; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .p360-kpi .sub { font-size: 10px; color: #94a3b8; margin-top: 2px; }
 
-    .p360-item {
-      padding: 8px 0;
-      border-bottom: 1px solid #e2e8f0;
-      font-size: 12px;
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto auto;
-      align-items: center;
-      gap: 8px;
-    }
+    .p360-item { padding: 8px 0; border-bottom: 1px solid #e2e8f0; font-size: 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; }
     .p360-item:last-child { border-bottom: none; }
     .p360-item .info { min-width: 0; overflow: hidden; }
     .p360-item .nome { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: #1e293b; }
@@ -287,7 +493,6 @@ function garantirEstilosProdutos() {
     .p360-btn { border: 1px solid #cbd5e1; background: #fff; border-radius: 5px; padding: 3px 6px; font-size: 11px; cursor: pointer; line-height: 1; }
     .p360-btn:hover { background: #f1f5f9; }
 
-    /* Evolução mensal (barras proporcionais + quantidade) */
     .p360-evol-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
     .p360-evol-resumo { font-size: 11px; color: #64748b; font-weight: 500; }
     .p360-evol-bar { display: flex; align-items: flex-end; gap: 8px; padding-top: 4px; overflow: hidden; }
@@ -306,10 +511,7 @@ function garantirEstilosProdutos() {
       .p360-scroll { padding: 12px 14px; }
       .p360-grid { grid-template-columns: 1fr; gap: 12px; }
       .p360-kpi-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .p360-item {
-        grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-rows: auto auto;
-      }
+      .p360-item { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; }
       .p360-item .info { grid-column: 1; grid-row: 1; }
       .p360-item .val { grid-column: 2; grid-row: 1; }
       .p360-item .p360-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-end; }
@@ -352,20 +554,19 @@ async function getCountAtivos(force = false) {
   return state._produtosCountAtivos;
 }
 
-async function getVendasMes(mesRef, force = false) {
-  if (!force && state._produtosCacheVendas && state._produtosCacheVendas[mesRef]) {
-    return state._produtosCacheVendas[mesRef];
+async function getVendasPeriodo(ini, fim, force = false) {
+  const key = ini + '|' + fim;
+  if (!force && state._produtosCacheVendas && state._produtosCacheVendas[key]) {
+    return state._produtosCacheVendas[key];
   }
   if (!state._produtosCacheVendas) state._produtosCacheVendas = {};
-
-  const { start, end } = boundsDoMes(mesRef);
 
   const data = await fetchAllPaginado(() =>
     session.sb
       .from('vendas_itens_produto_cliente_mom')
       .select('filial_id, periodo_ini, periodo_fim, produto_codigo, cliente_norm, vendedor_id, valor, qtd, produto_descricao')
-      .gte('periodo_fim', start)
-      .lte('periodo_ini', end)
+      .gte('periodo_fim', ini)
+      .lte('periodo_ini', fim)
       .order('periodo_ini', { ascending: true })
       .order('periodo_fim', { ascending: true })
       .order('produto_codigo', { ascending: true })
@@ -374,8 +575,8 @@ async function getVendasMes(mesRef, force = false) {
       .order('filial_id', { ascending: true })
   );
 
-  state._produtosCacheVendas[mesRef] = data || [];
-  return state._produtosCacheVendas[mesRef];
+  state._produtosCacheVendas[key] = data || [];
+  return state._produtosCacheVendas[key];
 }
 
 async function getMetaProdutos(codigos, force = false) {
@@ -409,17 +610,28 @@ export async function renderProdutos() {
   container.innerHTML = renderSkeleton();
 
   try {
-    const meses = listarMesesComDados(ui.modoVendedor || null);
-    const mesRef = (_ui.mesRef && meses.includes(_ui.mesRef))
-      ? _ui.mesRef
-      : (meses[0] || new Date().toISOString().slice(0, 7));
+    if (!_ui.periodo) {
+      const mesesComDados = listarMesesComDados(ui.modoVendedor || null);
+      const hj = new Date();
+      const mesAtual = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0');
+      const mesInicial = mesesComDados.includes(mesAtual) ? mesAtual : (mesesComDados[0] || mesAtual);
+      _ui.periodo = { tipo: 'mes', valor: mesInicial, customIni: '', customFim: '' };
+    }
+    if (_ui.periodo.tipo === 'custom' && (!_ui.periodo.customIni || !_ui.periodo.customFim)) {
+      const hj = new Date();
+      _ui.periodo.tipo = 'mes';
+      _ui.periodo.valor = hj.getFullYear() + '-' + String(hj.getMonth() + 1).padStart(2, '0');
+    }
 
-    _ui.mesRef = mesRef;
-    const mesAnt = mesAnterior(mesRef);
+    const per = resolverPeriodoAtual();
+    if (!per) {
+      container.innerHTML = renderErro({ message: 'Período inválido. Escolha um período.' });
+      return;
+    }
 
     const [vendasAt, vendasAnt, totalAtivos] = await Promise.all([
-      getVendasMes(mesRef),
-      getVendasMes(mesAnt),
+      getVendasPeriodo(per.ini, per.fim),
+      getVendasPeriodo(per.antIni, per.antFim),
       getCountAtivos()
     ]);
 
@@ -428,11 +640,11 @@ export async function renderProdutos() {
     vendasAnt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
     const metaCache = await getMetaProdutos([...codigos]);
 
-    const dados = computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivos);
+    const dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos);
     _dadosAtuais = dados;
 
-    container.innerHTML = buildHTML(dados, meses);
-    bindEventos(container, dados, meses);
+    container.innerHTML = buildHTML(dados, per);
+    bindEventos(container, dados, per);
     renderTabela();
   } catch (err) {
     console.error('[Produtos]', err);
@@ -445,7 +657,7 @@ window._renderProdutos = renderProdutos;
 // ------------------------------------------------------------
 // Cálculo
 // ------------------------------------------------------------
-function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivos) {
+function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos) {
   const adminIds = ui.incluirAdministrativos
     ? new Set()
     : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
@@ -458,18 +670,15 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
     return true;
   };
 
-  const boundsAt = boundsDoMes(mesRef);
-  const boundsAnt = boundsDoMes(mesAnt);
-
   const agAt = {};
   const agAnt = {};
   const clientesSet = {};
   const valorPorCliente = {};
 
-  function agrega(linhas, bounds, alvo, ehAtual) {
+  function agrega(linhas, ini, fim, alvo, ehAtual) {
     linhas.forEach(v => {
       if (!passaFiltro(v)) return;
-      const f = fatorNoMes(v.periodo_ini, v.periodo_fim, bounds.start, bounds.end);
+      const f = fatorNoIntervalo(v.periodo_ini, v.periodo_fim, ini, fim);
       if (f <= 0) return;
 
       const cod = v.produto_codigo || '__SEM_CODIGO__';
@@ -493,8 +702,8 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
     });
   }
 
-  agrega(vendasAt, boundsAt, agAt, true);
-  agrega(vendasAnt, boundsAnt, agAnt, false);
+  agrega(vendasAt, per.ini, per.fim, agAt, true);
+  agrega(vendasAnt, per.antIni, per.antFim, agAnt, false);
 
   const todosCodigos = new Set([...Object.keys(agAt), ...Object.keys(agAnt)]);
   const ranking = [];
@@ -571,7 +780,7 @@ function computeDados(vendasAt, vendasAnt, metaCache, mesRef, mesAnt, totalAtivo
   ranking.sort((a, b) => b.valor - a.valor);
 
   return {
-    mesRef, mesAnt, totalAtivos,
+    per, totalAtivos,
     kpis: {
       faturamento: totalFat,
       qtd: faturados.reduce((s, p) => s + p.qtd, 0),
@@ -630,11 +839,52 @@ function renderErro(err) {
   `;
 }
 
-function buildHTML(d, meses) {
+function buildPeriodoSelect(per) {
+  const meses = gerarMeses();
+  const trims = gerarTrimestres();
+  const sems = gerarSemestres();
+  const semanas = gerarSemanas();
+
+  const selectedVal = per.tipo === 'custom' ? 'custom' : (per.tipo + ':' + per.valor);
+
+  let opts = '';
+  opts += '<optgroup label="Meses">';
+  meses.forEach(m => {
+    const v = 'mes:' + m.val;
+    opts += `<option value="${v}" ${selectedVal === v ? 'selected' : ''}>${escapeHtml(m.label)}</option>`;
+  });
+  opts += '</optgroup>';
+
+  opts += '<optgroup label="Trimestres">';
+  trims.forEach(t => {
+    const v = 'trimestre:' + t.val;
+    opts += `<option value="${v}" ${selectedVal === v ? 'selected' : ''}>${escapeHtml(t.label)}</option>`;
+  });
+  opts += '</optgroup>';
+
+  opts += '<optgroup label="Semestres">';
+  sems.forEach(s => {
+    const v = 'semestre:' + s.val;
+    opts += `<option value="${v}" ${selectedVal === v ? 'selected' : ''}>${escapeHtml(s.label)}</option>`;
+  });
+  opts += '</optgroup>';
+
+  opts += '<optgroup label="Semanas">';
+  semanas.forEach(s => {
+    const v = 'semana:' + s.val;
+    opts += `<option value="${v}" ${selectedVal === v ? 'selected' : ''}>${escapeHtml(s.label)}</option>`;
+  });
+  opts += '</optgroup>';
+
+  opts += '<optgroup label="Outro">';
+  opts += `<option value="custom" ${selectedVal === 'custom' ? 'selected' : ''}>📅 Período personalizado…</option>`;
+  opts += '</optgroup>';
+
+  return `<select id="prod-periodo" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px; min-width:220px;">${opts}</select>`;
+}
+
+function buildHTML(d, per) {
   const k = d.kpis;
-  const mesOpts = meses.map(m =>
-    `<option value="${m}" ${m === d.mesRef ? 'selected' : ''}>${mesLabel(m)}</option>`
-  ).join('');
 
   const topDesc = k.topProduto ? k.topProduto.descricao : '—';
   const topVal = k.topProduto ? fmtBRL(k.topProduto.valor) : '—';
@@ -642,27 +892,34 @@ function buildHTML(d, meses) {
   const pctCurvaA = k.produtosVendidos > 0 ? ((k.curvaA.length / k.produtosVendidos) * 100).toFixed(0) : 0;
 
   return `
-    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; gap:12px; flex-wrap:wrap;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:10px; gap:12px; flex-wrap:wrap;">
       <div>
         <h1 style="font-size:22px; margin:0;">Produtos</h1>
         <p style="color:#64748b; font-size:13px; margin:4px 0 0;">Análise comercial — base do relatório 331 + vendas 324.</p>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <button class="btn btn-primary" id="prod-btn-import">📥 Importar 331</button>
-        <select id="prod-mes" style="padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">${mesOpts}</select>
+        ${buildPeriodoSelect(per)}
         <button class="btn btn-sm" id="prod-refresh" title="Atualizar dados">🔄</button>
       </div>
     </div>
 
-    <!-- KPIs clicáveis -->
+    <div id="prod-custom-panel" style="display:${per.tipo === 'custom' ? 'flex' : 'none'}; gap:8px; align-items:center; margin-bottom:12px; flex-wrap:wrap; padding:10px 12px; background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px;">
+      <span style="font-size:12px; font-weight:600; color:#64748b;">Período personalizado:</span>
+      <input type="date" id="prod-custom-ini" value="${escapeHtml(_ui.periodo?.customIni || '')}" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+      <span style="color:#94a3b8;">até</span>
+      <input type="date" id="prod-custom-fim" value="${escapeHtml(_ui.periodo?.customFim || '')}" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
+      <button class="btn btn-sm btn-primary" id="prod-custom-aplicar">Aplicar</button>
+    </div>
+
     <div class="prod-kpi-grid">
-      <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os produtos do mês">
-        <div class="kpi-header">FATURAMENTO NO MÊS</div>
+      <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os produtos ${escapeHtml(per.rotuloNoPeriodo)}">
+        <div class="kpi-header">FATURAMENTO ${per.rotuloAtual}</div>
         <div class="kpi-value">${fmtBRL(k.faturamento)}</div>
-        <div class="kpi-hint">${fmtNum(k.qtd, 0)} un. · ${mesLabel(d.mesRef)}</div>
+        <div class="kpi-hint">${fmtNum(k.qtd, 0)} un. · ${escapeHtml(per.label)}</div>
       </div>
-      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="todos" title="Produtos com venda no mês">
-        <div class="kpi-header">VENDIDOS NO MÊS</div>
+      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="todos" title="Produtos com venda ${escapeHtml(per.rotuloNoPeriodo)}">
+        <div class="kpi-header">VENDIDOS ${per.rotuloAtual}</div>
         <div class="kpi-value">${fmtNum(k.produtosVendidos, 0)}</div>
         <div class="kpi-hint">de ${fmtNum(k.totalAtivos, 0)} ativos no 331</div>
       </div>
@@ -679,11 +936,10 @@ function buildHTML(d, meses) {
       <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="parou" title="Clique para ver quem parou de vender">
         <div class="kpi-header">PARARAM DE VENDER</div>
         <div class="kpi-value" style="color:var(--af-vermelho) !important;">${fmtNum(k.produtosPararam, 0)}</div>
-        <div class="kpi-hint">Faturavam antes e zeraram no mês</div>
+        <div class="kpi-hint">Faturavam em ${escapeHtml(per.antLabelCurto)} e zeraram</div>
       </div>
     </div>
 
-    <!-- Mix por Grupo e Fabricante -->
     <div class="prod-mix-grid">
       <div class="card-painel" style="padding:14px 16px; min-width:0;">
         <div class="pmix-head">
@@ -701,21 +957,19 @@ function buildHTML(d, meses) {
       </div>
     </div>
 
-    <!-- Alertas -->
     <div class="card-painel" style="padding:14px 16px; margin-bottom:18px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 style="font-size:14px; margin:0;">Alertas de Mix</h3>
         <span style="font-size:11px; color:#94a3b8;">clique em um produto para abrir o Produto 360</span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px;">
-        ${renderAlertaCol('🔻 Cairam no mês', d.alertas.cairam, 'var(--af-vermelho)', p => fmtBRL(Math.abs(p.delta)))}
+        ${renderAlertaCol('🔻 Cairam ' + per.rotuloNoPeriodo, d.alertas.cairam, 'var(--af-vermelho)', p => fmtBRL(Math.abs(p.delta)))}
         ${renderAlertaCol('⛔ Pararam de vender', d.alertas.pararam, 'var(--af-vermelho)', p => fmtBRL(p.valorAnt))}
         ${renderAlertaCol('🚀 Cresceram', d.alertas.cresceram, 'var(--af-verde)', p => '+' + fmtBRL(p.delta))}
         ${renderAlertaCol('⚠ Concentrados (1 cliente)', d.alertas.concentrados, 'var(--af-amarelo)', p => fmtBRL(p.valor))}
       </div>
     </div>
 
-    <!-- Ranking -->
     <div class="card-painel" id="prod-ranking-card">
       <div style="padding:14px 16px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <h3 style="font-size:15px; margin:0;">Ranking Comercial de Produtos</h3>
@@ -820,28 +1074,39 @@ const CHIPS = [
   { id: 'multicliente', label: '2+ clientes' }
 ];
 
+// Filtros "base" (busca, grupo, fabricante) — sem o chip
+function passaBase(p) {
+  if (_ui.grupo && p.grupo !== _ui.grupo) return false;
+  if (_ui.fabricante && p.fabricante !== _ui.fabricante) return false;
+  if (_ui.busca) {
+    const busca = _ui.busca.trim().toLowerCase();
+    const alvo = (p.codigo + ' ' + (p.codigoFabricante || '') + ' ' + p.descricao).toLowerCase();
+    if (!alvo.includes(busca)) return false;
+  }
+  return true;
+}
+
+function passaChip(p, chipId) {
+  switch (chipId) {
+    case 'curvaA': return p.curva === 'A';
+    case 'cresceu': return p.status === 'cresceu';
+    case 'caiu': return p.status === 'caiu';
+    case 'parou': return p.status === 'parou';
+    case 'novo': return p.status === 'novo';
+    case 'concentrado': return p.concentrado;
+    case 'multicliente': return p.numClientes >= 2;
+    default: return true;
+  }
+}
+
 function getListaFiltrada() {
   const d = _dadosAtuais;
   if (!d) return [];
-  const busca = (_ui.busca || '').trim().toLowerCase();
 
   let lista = d.ranking.filter(p => {
-    if (_ui.grupo && p.grupo !== _ui.grupo) return false;
-    if (_ui.fabricante && p.fabricante !== _ui.fabricante) return false;
-    if (busca) {
-      const alvo = (p.codigo + ' ' + (p.codigoFabricante || '') + ' ' + p.descricao).toLowerCase();
-      if (!alvo.includes(busca)) return false;
-    }
-    switch (_ui.quick) {
-      case 'curvaA': return p.curva === 'A';
-      case 'cresceu': return p.status === 'cresceu';
-      case 'caiu': return p.status === 'caiu';
-      case 'parou': return p.status === 'parou';
-      case 'novo': return p.status === 'novo';
-      case 'concentrado': return p.concentrado;
-      case 'multicliente': return p.numClientes >= 2;
-      default: return true;
-    }
+    if (!passaBase(p)) return false;
+    if (_ui.quick === 'top50') return true;
+    return passaChip(p, _ui.quick);
   });
 
   if (_ui.quick === 'top50') {
@@ -877,15 +1142,16 @@ function renderTabela() {
 
   const chipsEl = document.getElementById('prod-chips');
   if (chipsEl) {
+    const baseFiltrada = d.ranking.filter(passaBase);
     const contagens = {
-      todos: d.ranking.length,
-      curvaA: d.kpis.curvaA.length,
-      cresceu: d.ranking.filter(p => p.status === 'cresceu').length,
-      caiu: d.ranking.filter(p => p.status === 'caiu').length,
-      parou: d.kpis.produtosPararam,
-      novo: d.ranking.filter(p => p.status === 'novo').length,
-      concentrado: d.ranking.filter(p => p.concentrado).length,
-      multicliente: d.ranking.filter(p => p.numClientes >= 2).length
+      todos: baseFiltrada.length,
+      curvaA: baseFiltrada.filter(p => p.curva === 'A').length,
+      cresceu: baseFiltrada.filter(p => p.status === 'cresceu').length,
+      caiu: baseFiltrada.filter(p => p.status === 'caiu').length,
+      parou: baseFiltrada.filter(p => p.status === 'parou').length,
+      novo: baseFiltrada.filter(p => p.status === 'novo').length,
+      concentrado: baseFiltrada.filter(p => p.concentrado).length,
+      multicliente: baseFiltrada.filter(p => p.numClientes >= 2).length
     };
     chipsEl.innerHTML = CHIPS.map(c => {
       const ativo = _ui.quick === c.id ? 'active' : '';
@@ -980,17 +1246,19 @@ function renderTabela() {
     }).join('');
   }
 
-  const pagHtml = total === 0 ? '' : `
-    <div>Mostrando <strong>${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)}</strong> de <strong>${fmtNum(total, 0)}</strong></div>
+  const resumoPag = total === 0 ? '' : `<div>Mostrando <strong>${startIdx + 1}–${Math.min(startIdx + PAGE_SIZE, total)}</strong> de <strong>${fmtNum(total, 0)}</strong></div>`;
+  const botoesPag = total <= PAGE_SIZE ? '' : `
     <div class="prod-pag-btns">
       <button class="btn btn-sm" id="prod-prev" ${_ui.page <= 1 ? 'disabled' : ''}>‹ Anterior</button>
       <span>Página ${_ui.page} de ${totalPages}</span>
       <button class="btn btn-sm" id="prod-next" ${_ui.page >= totalPages ? 'disabled' : ''}>Próxima ›</button>
     </div>
   `;
+  const pagHtml = total === 0 ? '' : `${resumoPag}${botoesPag}`;
+
   const pagTop = document.getElementById('prod-pag-top');
   const pagBot = document.getElementById('prod-pag-bottom');
-  if (pagTop) pagTop.innerHTML = pagHtml;
+  if (pagTop) pagTop.innerHTML = (total > PAGE_SIZE) ? pagHtml : '';
   if (pagBot) pagBot.innerHTML = pagHtml;
 
   ['prod-prev', 'prod-next'].forEach(id => {
@@ -1066,14 +1334,47 @@ function atualizarMixAtivo() {
 // ------------------------------------------------------------
 // Eventos
 // ------------------------------------------------------------
-function bindEventos(container, dados, meses) {
+function bindEventos(container, dados, per) {
   document.getElementById('prod-btn-import').onclick = () => abrirModalImportacao331();
 
-  document.getElementById('prod-mes').onchange = e => {
-    _ui.mesRef = e.target.value;
+  document.getElementById('prod-periodo').onchange = e => {
+    const val = e.target.value;
+    if (val === 'custom') {
+      if (!_ui.periodo.customIni || !_ui.periodo.customFim) {
+        const hj = new Date();
+        const iniSug = isoDate(new Date(hj.getFullYear(), hj.getMonth(), 1));
+        const fimSug = isoDate(hj);
+        _ui.periodo.customIni = iniSug;
+        _ui.periodo.customFim = fimSug;
+      }
+      _ui.periodo.tipo = 'custom';
+      _ui.page = 1;
+      renderProdutos();
+      return;
+    }
+    const parts = val.split(':');
+    const tipo = parts[0];
+    const valor = parts.slice(1).join(':');
+    _ui.periodo.tipo = tipo;
+    _ui.periodo.valor = valor;
     _ui.page = 1;
     renderProdutos();
   };
+
+  const aplicarCustom = document.getElementById('prod-custom-aplicar');
+  if (aplicarCustom) {
+    aplicarCustom.onclick = () => {
+      const ini = document.getElementById('prod-custom-ini').value;
+      const fim = document.getElementById('prod-custom-fim').value;
+      if (!ini || !fim) { toast('Preencha data inicial e final.'); return; }
+      if (ini > fim) { toast('A data inicial deve ser anterior à final.'); return; }
+      _ui.periodo.tipo = 'custom';
+      _ui.periodo.customIni = ini;
+      _ui.periodo.customFim = fim;
+      _ui.page = 1;
+      renderProdutos();
+    };
+  }
 
   document.getElementById('prod-refresh').onclick = async () => {
     state._produtosCacheVendas = {};
@@ -1121,12 +1422,11 @@ function bindEventos(container, dados, meses) {
     };
   }
 
-  // KPIs clicáveis
   container.querySelectorAll('[data-kpi]').forEach(el => {
     el.onclick = () => {
       const k = el.dataset.kpi;
       if (k === 'top') {
-        if (dados.kpis.topProduto) abrirProduto360(dados.kpis.topProduto, dados.mesRef);
+        if (dados.kpis.topProduto) abrirProduto360(dados.kpis.topProduto, per);
         return;
       }
       _ui.quick = k === 'todos' ? 'todos' : k;
@@ -1137,7 +1437,6 @@ function bindEventos(container, dados, meses) {
     };
   });
 
-  // Mix clicável — handler único (remove o anterior para não duplicar)
   if (container._produtosMixHandler) {
     container.removeEventListener('click', container._produtosMixHandler);
   }
@@ -1166,27 +1465,24 @@ function bindEventos(container, dados, meses) {
   };
   container.addEventListener('click', container._produtosMixHandler);
 
-  // Alertas → Produto 360
   container.querySelectorAll('[data-open-prod]').forEach(el => {
     el.onclick = () => {
       const cod = el.dataset.openProd;
       const prod = dados.ranking.find(p => p.codigo === cod);
-      if (prod) abrirProduto360(prod, dados.mesRef);
+      if (prod) abrirProduto360(prod, per);
     };
   });
 
-  // Linha da tabela → Produto 360
   const tbody = document.getElementById('prod-tbody');
   if (tbody) {
     tbody.addEventListener('click', e => {
       const tr = e.target.closest('tr[data-codigo]');
       if (!tr) return;
       const prod = dados.ranking.find(p => p.codigo === tr.dataset.codigo);
-      if (prod) abrirProduto360(prod, dados.mesRef);
+      if (prod) abrirProduto360(prod, per);
     });
   }
 
-  // Ordenação por clique no cabeçalho
   container.querySelectorAll('.prod-table th[data-sort]').forEach(th => {
     th.onclick = () => {
       const col = th.dataset.sort;
@@ -1213,7 +1509,7 @@ function clientesPorNormMap() {
   return map;
 }
 
-async function abrirProduto360(produto, mesRef) {
+async function abrirProduto360(produto, per) {
   garantirEstilosProdutos();
 
   let modal = document.getElementById('modal-produto-360');
@@ -1248,7 +1544,7 @@ async function abrirProduto360(produto, mesRef) {
   document.getElementById('p360-fechar').onclick = () => modal.classList.remove('show');
 
   try {
-    const dados = await carregarDadosProduto360(produto, mesRef);
+    const dados = await carregarDadosProduto360(produto, per);
     const body = document.getElementById('p360-body');
     if (!body) return;
     body.innerHTML = renderProduto360Body(dados, produto);
@@ -1260,17 +1556,18 @@ async function abrirProduto360(produto, mesRef) {
   }
 }
 
-async function carregarDadosProduto360(produto, mesRef) {
-  const [ano, mes] = mesRef.split('-').map(Number);
-  const dIni = new Date(ano, mes - 6, 1);
-  const mesIni = dIni.getFullYear() + '-' + String(dIni.getMonth() + 1).padStart(2, '0') + '-01';
+async function carregarDadosProduto360(produto, per) {
+  const buckets = gerarBucketsEvolucao(per);
+  const rangeIni = buckets[0].ini;
+  const rangeFim = buckets[buckets.length - 1].fim;
 
   const rowsRaw = await fetchAllPaginado(() =>
     session.sb
       .from('vendas_itens_produto_cliente_mom')
       .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd')
       .eq('produto_codigo', produto.codigo)
-      .gte('periodo_fim', mesIni)
+      .gte('periodo_fim', rangeIni)
+      .lte('periodo_ini', rangeFim)
       .order('periodo_fim', { ascending: true })
       .order('cliente_norm', { ascending: true })
   );
@@ -1286,43 +1583,56 @@ async function carregarDadosProduto360(produto, mesRef) {
     return true;
   });
 
-  const porMes = {};
-  const porMesQtd = {};
+  const porBucketVal = {};
+  const porBucketQtd = {};
   const porCliente = {};
   const compradoresSet = new Set();
+  let totalPeriodo = 0, qtdPeriodo = 0;
+  let totalAnterior = 0, qtdAnterior = 0;
 
   rows.forEach(v => {
     const pIni = v.periodo_ini;
     const pFim = v.periodo_fim || pIni;
-    const mk = (pFim || pIni || '').slice(0, 7);
-    if (!mk) return;
+    const val = Number(v.valor) || 0;
+    const qtd = Number(v.qtd) || 0;
 
-    const bounds = boundsDoMes(mk);
-    const f = fatorNoMes(pIni, pFim, bounds.start, bounds.end);
-    const val = (Number(v.valor) || 0) * f;
-    const qtd = (Number(v.qtd) || 0) * f;
+    const fAt = fatorNoIntervalo(pIni, pFim, per.ini, per.fim);
+    if (fAt > 0) { totalPeriodo += val * fAt; qtdPeriodo += qtd * fAt; }
+    const fAnt = fatorNoIntervalo(pIni, pFim, per.antIni, per.antFim);
+    if (fAnt > 0) { totalAnterior += val * fAnt; qtdAnterior += qtd * fAnt; }
 
-    porMes[mk] = (porMes[mk] || 0) + val;
-    porMesQtd[mk] = (porMesQtd[mk] || 0) + qtd;
+    const pFimDay = dayNum(pFim);
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
+      if (pFimDay >= b._iniDay && pFimDay <= b._fimDay) {
+        const f = fatorNoIntervalo(pIni, pFim, b.ini, b.fim);
+        if (f > 0) {
+          porBucketVal[i] = (porBucketVal[i] || 0) + val * f;
+          porBucketQtd[i] = (porBucketQtd[i] || 0) + qtd * f;
+        }
+        break;
+      }
+    }
 
     const cli = v.cliente_norm || '';
     if (cli) {
       compradoresSet.add(cli);
       if (!porCliente[cli]) porCliente[cli] = { valor: 0, qtd: 0, ultima: null };
-      porCliente[cli].valor += val;
-      porCliente[cli].qtd += qtd;
+      const fFull = fatorNoIntervalo(pIni, pFim, rangeIni, rangeFim);
+      porCliente[cli].valor += val * fFull;
+      porCliente[cli].qtd += qtd * fFull;
       if (pFim && (!porCliente[cli].ultima || pFim > porCliente[cli].ultima)) {
         porCliente[cli].ultima = pFim;
       }
     }
   });
 
-  const evolucao = [];
-  for (let i = 5; i >= 0; i--) {
-    const d = new Date(ano, mes - 1 - i, 1);
-    const mk = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
-    evolucao.push({ mes: mk, valor: porMes[mk] || 0, qtd: porMesQtd[mk] || 0 });
-  }
+  const evolucao = buckets.map((b, i) => ({
+    valor: porBucketVal[i] || 0,
+    qtd: porBucketQtd[i] || 0,
+    label: b.label,
+    labelCurto: b.labelCurto,
+  }));
 
   const cliMap = clientesPorNormMap();
 
@@ -1374,10 +1684,18 @@ async function carregarDadosProduto360(produto, mesRef) {
 
   return {
     evolucao,
+    periodoTotais: {
+      atual: totalPeriodo,
+      atualQtd: qtdPeriodo,
+      anterior: totalAnterior,
+      anteriorQtd: qtdAnterior,
+      variacaoPct: totalAnterior > 0 ? ((totalPeriodo - totalAnterior) / totalAnterior) * 100 : null,
+    },
     topClientes: topClientes.slice(0, 15),
     pararam: pararam.slice(0, 15),
     crossSell: candidatosCross,
-    totalCompradores: compradoresSet.size
+    totalCompradores: compradoresSet.size,
+    periodo: per,
   };
 }
 
@@ -1393,10 +1711,9 @@ function renderAcoesCliente(c) {
 }
 
 function renderProduto360Body(d, produto) {
-  const kpiAtual = d.evolucao[d.evolucao.length - 1]?.valor || 0;
-  const kpiAtualQtd = d.evolucao[d.evolucao.length - 1]?.qtd || 0;
-  const kpiAnt = d.evolucao[d.evolucao.length - 2]?.valor || 0;
-  const varPct = kpiAnt > 0 ? ((kpiAtual - kpiAnt) / kpiAnt) * 100 : null;
+  const per = d.periodo;
+  const pTot = d.periodoTotais;
+  const antTitle = per.rotuloAnterior.charAt(0) + per.rotuloAnterior.slice(1).toLowerCase();
 
   const totalEvolVal = d.evolucao.reduce((s, x) => s + (x.valor || 0), 0);
   const totalEvolQtd = d.evolucao.reduce((s, x) => s + (x.qtd || 0), 0);
@@ -1404,23 +1721,29 @@ function renderProduto360Body(d, produto) {
   const maxEvol = Math.max(...d.evolucao.map(x => x.valor), 1);
   const TRACK_H = 90;
 
+  const evolTitulo = {
+    mes: 'Evolução (últimos 6 meses)',
+    semana: 'Evolução (últimas 8 semanas)',
+    trimestre: 'Evolução (últimos 4 trimestres)',
+    semestre: 'Evolução (últimos 4 semestres)',
+  }[per.evolucaoTipo] || 'Evolução';
+
   const evolHtml = `
     <div class="p360-evol-head">
-      <span class="p360-evol-resumo">Total no período: <strong>${fmtBRL(totalEvolVal)}</strong> · <strong>${fmtNum(totalEvolQtd, 0)} un.</strong></span>
+      <span class="p360-evol-resumo">Total no período exibido: <strong>${fmtBRL(totalEvolVal)}</strong> · <strong>${fmtNum(totalEvolQtd, 0)} un.</strong></span>
     </div>
     <div class="p360-evol-bar">
       ${d.evolucao.map(x => {
         const barPx = x.valor > 0 ? Math.max(6, Math.round((x.valor / maxEvol) * (TRACK_H - 6))) : 2;
-        const lbl = x.mes.slice(5, 7) + '/' + x.mes.slice(2, 4);
         const valTxt = x.valor >= 1000 ? (x.valor / 1000).toFixed(1).replace('.', ',') + 'k' : (x.valor > 0 ? x.valor.toFixed(0) : '0');
         const qtdTxt = x.qtd > 0 ? fmtNum(x.qtd, 0) + ' un.' : '0 un.';
         return `
-          <div class="p360-evol-col" title="${mesLabel(x.mes)}: ${fmtBRL(x.valor)} · ${fmtNum(x.qtd, 0)} un.">
+          <div class="p360-evol-col" title="${escapeHtml(x.label)}: ${fmtBRL(x.valor)} · ${fmtNum(x.qtd, 0)} un.">
             <div class="p360-evol-val">${valTxt}</div>
             <div class="p360-evol-track">
               <div class="p360-evol-fill ${x.valor <= 0 ? 'zero' : ''}" style="height:${barPx}px;"></div>
             </div>
-            <div class="p360-evol-lbl">${lbl}</div>
+            <div class="p360-evol-lbl">${escapeHtml(x.labelCurto)}</div>
             <div class="p360-evol-qtd">${qtdTxt}</div>
           </div>
         `;
@@ -1445,18 +1768,18 @@ function renderProduto360Body(d, produto) {
   return `
     <div class="p360-kpi-row">
       <div class="p360-kpi">
-        <div class="lbl">Faturamento no mês</div>
-        <div class="vl">${fmtBRL(kpiAtual)}</div>
-        <div class="sub">${fmtNum(kpiAtualQtd, 0)} un. vendidas</div>
+        <div class="lbl">Faturamento ${per.rotuloNoPeriodo}</div>
+        <div class="vl">${fmtBRL(pTot.atual)}</div>
+        <div class="sub">${fmtNum(pTot.atualQtd, 0)} un. vendidas</div>
       </div>
       <div class="p360-kpi">
-        <div class="lbl">Mês anterior</div>
-        <div class="vl">${fmtBRL(kpiAnt)}</div>
+        <div class="lbl">${antTitle}</div>
+        <div class="vl">${fmtBRL(pTot.anterior)}</div>
       </div>
       <div class="p360-kpi">
         <div class="lbl">Variação</div>
-        <div class="vl" style="color:${varPct != null && varPct < 0 ? 'var(--af-vermelho)' : 'var(--af-verde)'};">
-          ${varPct != null ? (varPct >= 0 ? '▲ ' : '▼ ') + Math.abs(varPct).toFixed(1) + '%' : '—'}
+        <div class="vl" style="color:${pTot.variacaoPct != null && pTot.variacaoPct < 0 ? 'var(--af-vermelho)' : 'var(--af-verde)'};">
+          ${pTot.variacaoPct != null ? (pTot.variacaoPct >= 0 ? '▲ ' : '▼ ') + Math.abs(pTot.variacaoPct).toFixed(1) + '%' : '—'}
         </div>
       </div>
       <div class="p360-kpi">
@@ -1466,7 +1789,7 @@ function renderProduto360Body(d, produto) {
     </div>
 
     <div class="p360-card" style="margin-bottom:16px;">
-      <div class="p360-title">📈 Evolução (últimos 6 meses)</div>
+      <div class="p360-title">📈 ${evolTitulo}</div>
       ${evolHtml}
     </div>
 
