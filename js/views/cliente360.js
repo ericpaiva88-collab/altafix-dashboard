@@ -17,8 +17,11 @@ const ROTULO_STATUS = {
   sem_interesse: 'Sem interesse'
 };
 
-const C360_MESES_TTL = 60 * 1000; // cache curto por cliente
+const C360_MESES_TTL = 60 * 1000;
 
+// ------------------------------------------------------------
+// Helpers de data / mês / quantidade
+// ------------------------------------------------------------
 function fmtMes(mk) {
   if (!mk || mk.length < 7) return mk || '—';
   const [a, m] = mk.split('-');
@@ -50,6 +53,37 @@ function addMes(mk, delta) {
   return fromMesIdx(mesIdx(mk) + delta);
 }
 
+function ultimoDiaDoMes(mk) {
+  const [a, m] = mk.split('-').map(Number);
+  return new Date(a, m, 0).getDate();
+}
+
+function boundsDoMes(mk) {
+  return {
+    ini: mk + '-01',
+    fim: mk + '-' + String(ultimoDiaDoMes(mk)).padStart(2, '0')
+  };
+}
+
+function dayNum(iso) {
+  if (!iso || iso.length < 10) return 0;
+  return Math.floor(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 86400000);
+}
+
+// Rateio proporcional dos dias do período dentro de uma janela
+function fatorNoIntervalo(pIni, pFim, intIni, intFim) {
+  if (!pIni || pIni.length < 10) return 0;
+  const pi = dayNum(pIni);
+  const pf = dayNum(pFim && pFim.length >= 10 ? pFim : pIni);
+  const mi = dayNum(intIni);
+  const mf = dayNum(intFim);
+  const ini = pi > mi ? pi : mi;
+  const fim = pf < mf ? pf : mf;
+  if (fim < ini) return 0;
+  const total = Math.max(1, pf - pi + 1);
+  return (fim - ini + 1) / total;
+}
+
 function formatRangeMeses(ini, fim) {
   if (!ini || !fim) return '';
   const [a1, m1] = ini.split('-').map(Number);
@@ -71,69 +105,193 @@ function badgeFicha(texto, tipo) {
 }
 
 // ------------------------------------------------------------
+// Agregação por mês (com rateio multi-dia)
+// ------------------------------------------------------------
+function distribuirRowsPorMes(rows) {
+  const vendasPorMes = {};
+  const hoje = new Date();
+  const mesAtualKey = hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0');
+  const hojeIso = isoDate(hoje);
+
+  rows.forEach(r => {
+    const pIni = (r.periodoIni || r.periodo_ini || '').slice(0, 10);
+    const pFim = (r.periodoFim || r.periodo_fim || pIni).slice(0, 10);
+    if (!pIni) return;
+    const valTotal = Number(r.valor) || 0;
+    const qtdTotal = Number(r.qtd) || 0;
+    if (valTotal === 0 && qtdTotal === 0) return;
+
+    const idxIni = mesIdx(pIni.slice(0, 7));
+    const idxFim = mesIdx(pFim.slice(0, 7));
+
+    let idx = idxIni;
+    while (idx <= idxFim) {
+      const mk = fromMesIdx(idx);
+      const b = boundsDoMes(mk);
+      let bFim = b.fim;
+      if (mk === mesAtualKey && b.fim > hojeIso) bFim = hojeIso;
+      const f = fatorNoIntervalo(pIni, pFim, b.ini, bFim);
+      if (f > 0) {
+        if (!vendasPorMes[mk]) vendasPorMes[mk] = { valor: 0, qtd: 0 };
+        vendasPorMes[mk].valor += valTotal * f;
+        vendasPorMes[mk].qtd += qtdTotal * f;
+      }
+      idx++;
+    }
+  });
+
+  return vendasPorMes;
+}
+
+function valorNaJanela(rows, ini, fim) {
+  let valor = 0, qtd = 0;
+  rows.forEach(r => {
+    const pIni = (r.periodoIni || r.periodo_ini || '').slice(0, 10);
+    const pFim = (r.periodoFim || r.periodo_fim || pIni).slice(0, 10);
+    if (!pIni) return;
+    const f = fatorNoIntervalo(pIni, pFim, ini, fim);
+    if (f > 0) {
+      valor += (Number(r.valor) || 0) * f;
+      qtd += (Number(r.qtd) || 0) * f;
+    }
+  });
+  return { valor, qtd };
+}
+
+// ------------------------------------------------------------
 // Janela de meses (calendário) até o último mês com compra
 // ------------------------------------------------------------
 function construirMesesCalendario(vendasPorMes, n) {
   n = n || 5;
+  const hoje = new Date();
+  const mesAtualKey = hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0');
+  const diaHoje = hoje.getDate();
+
   const comVenda = Object.keys(vendasPorMes || {})
-    .filter(mk => (vendasPorMes[mk].valor || 0) > 0 || (vendasPorMes[mk].qtd || 0) > 0)
+    .filter(mk => (vendasPorMes[mk].valor || 0) > 0.005 || (vendasPorMes[mk].qtd || 0) > 0.005)
     .sort()
     .reverse();
   if (comVenda.length === 0) return [];
+
   const ultimo = comVenda[0];
   const baseIdx = mesIdx(ultimo);
   const res = [];
   for (let i = 0; i < n; i++) {
     const mk = fromMesIdx(baseIdx - i);
     const info = vendasPorMes[mk] || { valor: 0, qtd: 0 };
-    res.push({ mk, valor: info.valor, qtd: info.qtd });
+    const ehParcial = mk === mesAtualKey;
+    const dRef = ehParcial ? Math.min(diaHoje, ultimoDiaDoMes(mk)) : null;
+    res.push({
+      mk,
+      valor: info.valor,
+      qtd: info.qtd,
+      ehParcial,
+      janelaLabel: ehParcial ? ('01–' + String(dRef).padStart(2, '0')) : null
+    });
   }
   return res;
 }
 
 // ------------------------------------------------------------
-// Linha de MoM ou Retomada (mesma regra para modal e impressão)
+// Linha de MoM ou Retomada (com truncagem justa no mês corrente)
 // ------------------------------------------------------------
-function construirLinhaMomOuRetomada(mesesCalendario, vendasPorMes) {
+function construirLinhaMomOuRetomada(mesesCalendario, vendasPorMes, rows) {
   if (!mesesCalendario || mesesCalendario.length === 0) return null;
+  if (!vendasPorMes || Object.keys(vendasPorMes).length === 0) return null;
 
-  const comVenda = Object.keys(vendasPorMes || {})
-    .filter(mk => (vendasPorMes[mk].valor || 0) > 0 || (vendasPorMes[mk].qtd || 0) > 0)
+  const hoje = new Date();
+  const mesAtualKey = hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0');
+  const diaHoje = hoje.getDate();
+
+  const comVenda = Object.keys(vendasPorMes)
+    .filter(mk => (vendasPorMes[mk].valor || 0) > 0.005 || (vendasPorMes[mk].qtd || 0) > 0.005)
     .sort()
     .reverse();
   if (comVenda.length === 0) return null;
 
   const atual = mesesCalendario[0];
+  const ehMesCorrente = atual.mk === mesAtualKey;
 
-  // Só uma compra registrada no histórico
+  // Só 1 mês com compra no histórico
   if (comVenda.length === 1) {
+    if (ehMesCorrente) {
+      const dRef = Math.min(diaHoje, ultimoDiaDoMes(atual.mk));
+      const lbl = '01–' + String(dRef).padStart(2, '0');
+      return {
+        ehTruncado: true,
+        diaRef: dRef,
+        html: `Última compra em ${escapeHtml(fmtMes(atual.mk))} (${lbl}: <strong>${fmtBRL(atual.valor)}</strong>). Sem compras anteriores registradas.`
+      };
+    }
     return {
+      ehTruncado: false,
+      diaRef: null,
       html: `Última compra em ${escapeHtml(fmtMes(atual.mk))} (<strong>${fmtBRL(atual.valor)}</strong>). Sem compras anteriores registradas.`
     };
   }
 
-  const anteriorMes = mesesCalendario[1];
+  const prevMk = addMes(atual.mk, -1);
 
-  // Caso 1: meses consecutivos (mês anterior também teve venda) → MoM
-  if (anteriorMes && ((anteriorMes.valor || 0) > 0 || (anteriorMes.qtd || 0) > 0)) {
-    if (anteriorMes.valor > 0) {
-      const pct = ((atual.valor - anteriorMes.valor) / anteriorMes.valor) * 100;
+  // Janela de comparação (truncada se o último mês com compra for o mês corrente)
+  let ehTruncado = false;
+  let diaRef = null;
+  let lblJanela = '';
+  let valorAtualComp = atual.valor;
+  let valorPrevComp = (vendasPorMes[prevMk] && vendasPorMes[prevMk].valor) || 0;
+
+  if (ehMesCorrente) {
+    ehTruncado = true;
+    diaRef = Math.min(diaHoje, ultimoDiaDoMes(atual.mk));
+    lblJanela = '01–' + String(diaRef).padStart(2, '0');
+
+    const janAtIni = atual.mk + '-01';
+    const janAtFim = atual.mk + '-' + String(diaRef).padStart(2, '0');
+    const wAt = valorNaJanela(rows, janAtIni, janAtFim);
+    valorAtualComp = wAt.valor;
+
+    const diaRefPrev = Math.min(diaRef, ultimoDiaDoMes(prevMk));
+    const janPrevIni = prevMk + '-01';
+    const janPrevFim = prevMk + '-' + String(diaRefPrev).padStart(2, '0');
+    const wPrev = valorNaJanela(rows, janPrevIni, janPrevFim);
+    valorPrevComp = wPrev.valor;
+  }
+
+  const prevTeveCompraNoMesCheio = ((vendasPorMes[prevMk] && vendasPorMes[prevMk].valor) || 0) > 0.005;
+
+  // Caso 1: meses consecutivos (o mês anterior teve compra) → MoM
+  if (prevTeveCompraNoMesCheio) {
+    const prefixo = ehTruncado ? `MoM (${lblJanela}):` : 'MoM:';
+    const labelAtual = ehTruncado
+      ? `${escapeHtml(fmtMes(atual.mk))} (${lblJanela})`
+      : `${escapeHtml(fmtMes(atual.mk))}`;
+    const labelPrev = ehTruncado
+      ? `${escapeHtml(fmtMes(prevMk))} (${lblJanela})`
+      : `${escapeHtml(fmtMes(prevMk))}`;
+
+    if (valorPrevComp > 0.005) {
+      const pct = ((valorAtualComp - valorPrevComp) / valorPrevComp) * 100;
       const seta = pct >= 0 ? '▲' : '▼';
       const cor = pct >= 0 ? '#16A34A' : '#DC2626';
       return {
-        html: `<strong>MoM:</strong> ${escapeHtml(fmtMes(atual.mk))} <strong>${fmtBRL(atual.valor)}</strong> vs ${escapeHtml(fmtMes(anteriorMes.mk))} ${fmtBRL(anteriorMes.valor)} · <span style="color:${cor};font-weight:bold;">${seta} ${Math.abs(pct).toFixed(1)}%</span>`
+        ehTruncado, diaRef,
+        html: `<strong>${prefixo}</strong> ${labelAtual} <strong>${fmtBRL(valorAtualComp)}</strong> vs ${labelPrev} ${fmtBRL(valorPrevComp)} · <span style="color:${cor};font-weight:bold;">${seta} ${Math.abs(pct).toFixed(1)}%</span>`
       };
     }
+
+    const extra = ehTruncado
+      ? ` (o cliente teve compras em ${escapeHtml(fmtMes(prevMk))} após o dia ${diaRef}, fora da janela comparada)`
+      : '';
     return {
-      html: `<strong>MoM:</strong> ${escapeHtml(fmtMes(atual.mk))} <strong>${fmtBRL(atual.valor)}</strong> vs ${escapeHtml(fmtMes(anteriorMes.mk))} sem faturamento no mês anterior.`
+      ehTruncado, diaRef,
+      html: `<strong>${prefixo}</strong> ${labelAtual} <strong>${fmtBRL(valorAtualComp)}</strong> vs ${labelPrev} R$ 0,00${extra}.`
     };
   }
 
-  // Caso 2: houve pausa (mês anterior zerado) → Retomada
-  const prevMk = comVenda[1]; // última compra antes da pausa
-  const prevInfo = vendasPorMes[prevMk] || { valor: 0, qtd: 0 };
+  // Caso 2: mês anterior zerado no mês cheio → houve pausa (Retomada)
+  const prevMkCompra = comVenda[1];
+  const prevInfo = vendasPorMes[prevMkCompra] || { valor: 0, qtd: 0 };
   const idxAtual = mesIdx(atual.mk);
-  const idxPrev = mesIdx(prevMk);
+  const idxPrev = mesIdx(prevMkCompra);
   const gap = Math.max(1, idxAtual - idxPrev - 1);
   const pausaIni = fromMesIdx(idxPrev + 1);
   const pausaFim = fromMesIdx(idxAtual - 1);
@@ -141,21 +299,29 @@ function construirLinhaMomOuRetomada(mesesCalendario, vendasPorMes) {
     ? `1 mês sem comprar (${escapeHtml(fmtMes(pausaIni))})`
     : `${gap} meses sem comprar (${escapeHtml(formatRangeMeses(pausaIni, pausaFim))})`;
 
+  const labelAtual = ehTruncado
+    ? `${escapeHtml(fmtMes(atual.mk))} (${lblJanela}: <strong>${fmtBRL(valorAtualComp)}</strong>)`
+    : `${escapeHtml(fmtMes(atual.mk))} (<strong>${fmtBRL(valorAtualComp)}</strong>)`;
+
   let comparacao = '';
-  if (prevInfo.valor > 0) {
-    const pct = ((atual.valor - prevInfo.valor) / prevInfo.valor) * 100;
+  if (prevInfo.valor > 0.005) {
+    const pct = ((valorAtualComp - prevInfo.valor) / prevInfo.valor) * 100;
     const seta = pct >= 0 ? '▲' : '▼';
     const cor = pct >= 0 ? '#16A34A' : '#DC2626';
-    comparacao = `Última compra anterior: ${escapeHtml(fmtMes(prevMk))} (${fmtBRL(prevInfo.valor)} · <span style="color:${cor};font-weight:bold;">${seta} ${Math.abs(pct).toFixed(1)}%</span>).`;
+    comparacao = `Última compra anterior: ${escapeHtml(fmtMes(prevMkCompra))} (${fmtBRL(prevInfo.valor)} · <span style="color:${cor};font-weight:bold;">${seta} ${Math.abs(pct).toFixed(1)}%</span>).`;
   } else {
-    comparacao = `Última compra anterior: ${escapeHtml(fmtMes(prevMk))} (sem faturamento).`;
+    comparacao = `Última compra anterior: ${escapeHtml(fmtMes(prevMkCompra))} (sem faturamento).`;
   }
 
   return {
-    html: `<strong>Retomada:</strong> voltou a comprar em ${escapeHtml(fmtMes(atual.mk))} (<strong>${fmtBRL(atual.valor)}</strong>) após ${pausaTxt}. ${comparacao}`
+    ehTruncado, diaRef,
+    html: `<strong>Retomada:</strong> voltou a comprar em ${labelAtual} após ${pausaTxt}. ${comparacao}`
   };
 }
 
+// ------------------------------------------------------------
+// CSS do modal
+// ------------------------------------------------------------
 function garantirEstilosC360() {
   if (document.getElementById('c360-styles')) return;
   const style = document.createElement('style');
@@ -182,6 +348,7 @@ function garantirEstilosC360() {
     .c360-qtd { font-weight:400; color:#94a3b8; font-size:11px; margin-left:4px; white-space:nowrap; }
     .c360-mom { font-size:11px; color:#475569; margin-top:8px; padding-top:8px; border-top:1px dashed #e2e8f0; line-height:1.45; }
     .c360-mes-zero { opacity:0.55; }
+    .c360-parcial { font-size:9px; color:#94a3b8; margin-left:4px; font-weight:400; }
     @media (max-width: 900px) {
       .c360-grid { grid-template-columns: 1fr !important; gap: 12px; }
       .c360-header { padding: 12px 16px !important; flex-direction: column; align-items: stretch; }
@@ -194,7 +361,7 @@ function garantirEstilosC360() {
 }
 
 // ------------------------------------------------------------
-// Carregamento sob demanda dos meses (Supabase + fallback local)
+// Carregamento sob demanda (Supabase + fallback local)
 // ------------------------------------------------------------
 async function fetchAllPaginadoCliente360(buildQuery) {
   const PAGE = 1000;
@@ -213,64 +380,80 @@ async function fetchAllPaginadoCliente360(buildQuery) {
 
 async function obterMesesCliente(clienteNorm, force = false) {
   if (!state._c360MesesCache) state._c360MesesCache = {};
+  if (!state._c360MesesPending) state._c360MesesPending = {};
+
   const cached = state._c360MesesCache[clienteNorm];
   if (!force && cached && (Date.now() - cached.ts) < C360_MESES_TTL) {
     return cached.data;
   }
+  if (!force && state._c360MesesPending[clienteNorm]) {
+    return state._c360MesesPending[clienteNorm];
+  }
 
-  let vendasPorMes = {};
-  let origem = 'none';
-  const sb = session && session.sb;
+  const p = (async () => {
+    const rows = [];
+    let origem = 'none';
+    const sb = session && session.sb;
 
-  if (sb) {
-    try {
-      const data = await fetchAllPaginadoCliente360(() =>
-        sb
-          .from('vendas_itens_mom')
-          .select('filial_id, periodo_ini, periodo_fim, cliente_norm, vendedor_id, valor, qtd')
-          .eq('cliente_norm', clienteNorm)
-          .order('periodo_fim', { ascending: false })
-          .order('periodo_ini', { ascending: false })
-          .order('filial_id', { ascending: true })
-          .order('vendedor_id', { ascending: true })
-      );
-      if (data && data.length > 0) {
-        data.forEach(v => {
-          const pf = v.periodo_fim || v.periodo_ini || '';
-          const mk = pf.slice(0, 7);
-          if (!mk) return;
-          if (!vendasPorMes[mk]) vendasPorMes[mk] = { valor: 0, qtd: 0 };
-          vendasPorMes[mk].valor += Number(v.valor) || 0;
-          vendasPorMes[mk].qtd += Number(v.qtd) || 0;
-        });
-        origem = 'supabase';
+    if (sb) {
+      try {
+        const data = await fetchAllPaginadoCliente360(() =>
+          sb
+            .from('vendas_itens_mom')
+            .select('filial_id, periodo_ini, periodo_fim, cliente_norm, vendedor_id, valor, qtd')
+            .eq('cliente_norm', clienteNorm)
+            .order('periodo_fim', { ascending: false })
+            .order('periodo_ini', { ascending: false })
+            .order('filial_id', { ascending: true })
+            .order('vendedor_id', { ascending: true })
+        );
+        if (data && data.length > 0) {
+          data.forEach(v => {
+            rows.push({
+              periodoIni: v.periodo_ini,
+              periodoFim: v.periodo_fim,
+              valor: Number(v.valor) || 0,
+              qtd: Number(v.qtd) || 0
+            });
+          });
+          origem = 'supabase';
+        }
+      } catch (e) {
+        console.warn('[Cliente360] falha ao buscar vendas_itens_mom:', e);
       }
-    } catch (e) {
-      console.warn('[Cliente360] falha ao buscar vendas_itens_mom:', e);
     }
-  }
 
-  // Fallback local se a consulta falhar ou vier vazia
-  if (Object.keys(vendasPorMes).length === 0) {
-    (state.vendasItens || []).forEach(v => {
-      const cn = v.clienteNorm || v.cliente_norm;
-      if (cn !== clienteNorm) return;
-      const pf = v.periodoFim || v.periodo_fim || '';
-      const mk = pf.slice(0, 7);
-      if (!mk) return;
-      if (!vendasPorMes[mk]) vendasPorMes[mk] = { valor: 0, qtd: 0 };
-      vendasPorMes[mk].valor += Number(v.valor) || 0;
-      vendasPorMes[mk].qtd += Number(v.qtd) || 0;
-    });
-    if (Object.keys(vendasPorMes).length > 0) origem = 'local';
-  }
+    // Fallback local
+    if (rows.length === 0) {
+      (state.vendasItens || []).forEach(v => {
+        const cn = v.clienteNorm || v.cliente_norm;
+        if (cn !== clienteNorm) return;
+        const pIni = v.periodoIni || v.periodo_ini || '';
+        const pFim = v.periodoFim || v.periodo_fim || pIni;
+        if (!pIni) return;
+        rows.push({
+          periodoIni: pIni,
+          periodoFim: pFim,
+          valor: Number(v.valor) || 0,
+          qtd: Number(v.qtd) || 0
+        });
+      });
+      if (rows.length > 0) origem = 'local';
+    }
 
-  const mesesCalendario = construirMesesCalendario(vendasPorMes, 5);
-  const linhaMom = construirLinhaMomOuRetomada(mesesCalendario, vendasPorMes);
+    const vendasPorMes = distribuirRowsPorMes(rows);
+    const mesesCalendario = construirMesesCalendario(vendasPorMes, 5);
+    const linhaMom = construirLinhaMomOuRetomada(mesesCalendario, vendasPorMes, rows);
 
-  const result = { vendasPorMes, mesesCalendario, linhaMom, origem };
-  state._c360MesesCache[clienteNorm] = { ts: Date.now(), data: result };
-  return result;
+    const result = { vendasPorMes, mesesCalendario, linhaMom, origem };
+    state._c360MesesCache[clienteNorm] = { ts: Date.now(), data: result };
+    return result;
+  })().finally(() => {
+    delete state._c360MesesPending[clienteNorm];
+  });
+
+  state._c360MesesPending[clienteNorm] = p;
+  return p;
 }
 
 async function carregarMesesParaModal(clienteNorm, modal) {
@@ -281,7 +464,7 @@ async function carregarMesesParaModal(clienteNorm, modal) {
 
   try {
     const { mesesCalendario, linhaMom } = await obterMesesCliente(clienteNorm);
-    if (modal.dataset.c360Norm !== clienteNorm) return; // modal trocou de cliente
+    if (modal.dataset.c360Norm !== clienteNorm) return;
 
     if (!mesesCalendario || mesesCalendario.length === 0) {
       listaEl.innerHTML = '<div class="c360-vazia">Sem vendas registradas.</div>';
@@ -291,9 +474,12 @@ async function carregarMesesParaModal(clienteNorm, modal) {
 
     listaEl.innerHTML = mesesCalendario.map(x => {
       const zero = x.valor === 0 && x.qtd === 0;
+      const parcialTxt = x.ehParcial && x.janelaLabel
+        ? ` <span class="c360-parcial">(até ${x.janelaLabel})</span>`
+        : '';
       return `
         <div class="c360-kpi-row ${zero ? 'c360-mes-zero' : ''}">
-          <span>${escapeHtml(fmtMes(x.mk))}</span>
+          <span>${escapeHtml(fmtMes(x.mk))}${parcialTxt}</span>
           <strong>${fmtBRL(x.valor)}<span class="c360-qtd">· ${fmtQtd(x.qtd)} un.</span></strong>
         </div>
       `;
@@ -332,21 +518,18 @@ export function abrirCliente360(clienteId) {
     else { statusLabel = 'Em risco'; statusCor = 'danger'; }
   }
 
-  // Ligações (mesma identificação da Agenda)
   const idxCli = criarIndiceClientes(state.clientes);
   const ligacoes = (state.ligacoes || []).filter(l => resolverClienteDaLigacao(l, idxCli) === cli);
   ligacoes.sort(compararLigacoesRecentePrimeiro);
   const ligacoesRecentes = ligacoes.slice(0, 5);
   const observacoes = ligacoes.filter(l => l.obs && l.obs.trim()).slice(0, 8);
 
-  // Telefone (cadastro primeiro, ligação como fallback)
   let tel = cli.telefone || '';
   if (!tel) {
     const comFone = ligacoes.find(l => l.telefone);
     if (comFone) tel = comFone.telefone;
   }
 
-  // Nome do vendedor para o Zap
   let nomeVendedorZap = '';
   if (session.vendedor && session.vendedor.papel !== 'diretor') nomeVendedorZap = session.vendedor.nome;
   else if (ui.modoVendedor) {
@@ -354,7 +537,6 @@ export function abrirCliente360(clienteId) {
     if (vModo) nomeVendedorZap = vModo.nome;
   } else if (vendedor) nomeVendedorZap = vendedor.nome;
 
-  // Modal (cria só uma vez)
   let modal = document.getElementById('modal-cliente-360');
   if (!modal) {
     modal = document.createElement('div');
@@ -466,10 +648,7 @@ export function abrirCliente360(clienteId) {
   mc.querySelector('[data-c360="fechar"]').onclick = () => modal.classList.remove('show');
 
   modal.classList.add('show');
-
-  // Carrega meses sob demanda (mostra na hora se tiver cache; senão busca no Supabase)
   carregarMesesParaModal(norm, modal);
-  // Top 5 produtos na view paginada
   carregarTopProdutos(norm);
 }
 
@@ -500,7 +679,6 @@ async function imprimirFichaCliente(cli, ligacoesRecentes, tel) {
     tel ? 'Tel: ' + tel : ''
   ].filter(Boolean).join(' · ');
 
-  // Garante meses e Top 5 (mesmo se o usuário clicou Imprimir antes de terminar o carregamento da tela)
   let mesesInfo = { mesesCalendario: [], linhaMom: null };
   try {
     mesesInfo = await obterMesesCliente(norm);
@@ -520,14 +698,13 @@ async function imprimirFichaCliente(cli, ligacoesRecentes, tel) {
 
   let html = '';
 
-  // Selos
   html += `<div style="margin-bottom:14px;">`;
   html += badgeFicha(statusLabel, statusCor);
   html += badgeFicha('ABC ' + (cli.abcCliente || '—'), 'neutral');
   html += badgeFicha(ROTULO_RFM[cli.rfm_segmento] || '—', 'neutral');
   html += `</div>`;
 
-  // Resumo comercial (5 indicadores)
+  // Resumo comercial
   html += `<table style="margin-bottom:10px;">`;
   html += `<thead><tr>`;
   html += `<th>Última compra</th>`;
@@ -543,20 +720,28 @@ async function imprimirFichaCliente(cli, ligacoesRecentes, tel) {
   html += `<td class="num">${fmtBRL(cli.valorMedioMensal || 0)}</td>`;
   html += `</tr></tbody></table>`;
 
-  // Linha de MoM ou Retomada
+  // MoM / Retomada
   if (linhaMom) html += `<p style="font-size:12px;margin:4px 0 14px;">${linhaMom.html}</p>`;
 
-  // Últimos 5 meses (janela de calendário até o último mês com compra)
+  // Últimos 5 meses
   html += `<h3>Últimos 5 meses</h3>`;
   if (mesesCalendario.length) {
     html += `<table><thead><tr><th>Mês</th><th class="num">Peças (un.)</th><th class="num">Faturamento</th></tr></thead><tbody>`;
     mesesCalendario.forEach(x => {
       const zero = x.valor === 0 && x.qtd === 0;
       const cor = zero ? 'color:#94a3b8;' : '';
-      html += `<tr><td style="${cor}">${escapeHtml(fmtMes(x.mk))}</td><td class="num" style="${cor}">${fmtQtd(x.qtd)} un.</td><td class="num" style="${cor}">${fmtBRL(x.valor)}</td></tr>`;
+      const parcialTxt = x.ehParcial && x.janelaLabel
+        ? ` <span style="font-size:9px;color:#94a3b8;">(até ${x.janelaLabel})</span>`
+        : '';
+      html += `<tr><td style="${cor}">${escapeHtml(fmtMes(x.mk))}${parcialTxt}</td><td class="num" style="${cor}">${fmtQtd(x.qtd)} un.</td><td class="num" style="${cor}">${fmtBRL(x.valor)}</td></tr>`;
     });
     html += `</tbody></table>`;
-    html += `<p style="font-size:10px;color:#666;margin:-12px 0 16px;">* Peças (un.) = soma das quantidades de todos os itens comprados no mês. Meses sem compra aparecem zerados.</p>`;
+    let nota = `* Peças (un.) = soma das quantidades de todos os itens comprados no mês. Meses sem compra aparecem zerados.`;
+    if (linhaMom && linhaMom.ehTruncado) {
+      const dRef = String(linhaMom.diaRef).padStart(2, '0');
+      nota += ` Mês atual em andamento (dados até dia ${linhaMom.diaRef}); a linha MoM compara a mesma janela (01–${dRef}) nos dois meses.`;
+    }
+    html += `<p style="font-size:10px;color:#666;margin:-12px 0 16px;">${nota}</p>`;
   } else {
     html += `<p style="font-size:12px;color:#888;">Sem vendas registradas.</p>`;
   }
