@@ -761,7 +761,7 @@ export function imprimirHTML(titulo, subtitulo, conteudoHTML) {
       <h1>${titulo}</h1>
       <h2>${subtitulo}</h2>
       ${conteudoHTML}
-      <div class="footer">Gerado pelo Alta Fix em ${new Date().toLocaleString('pt-BR')}</div>
+      <div class="footer">Gerado pelo Alta Fix · Desenvolvido por <strong>Eric Paiva</strong> · ${new Date().toLocaleString('pt-BR')}</div>
       
       <script>
         window.onload = function() { 
