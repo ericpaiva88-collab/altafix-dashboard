@@ -229,27 +229,32 @@ export async function sbCarregarTudo(lite = false) {
 // ============================================================
 
 export function aplicarDadosDoBanco(d) {
-  if (d.filiais && d.filiais.length > 0) {
-    state.filiais = d.filiais.map(f => ({ id: f.id, nome: f.nome, uf: f.uf, grupoId: f.grupo_id, ativo: f.ativo }));
-  }
+ if (d.filiais && d.filiais.length > 0) {
+  state.filiais = d.filiais.map(f => ({
+    id: f.id, nome: f.nome, uf: f.uf, grupoId: f.grupo_id, ativo: f.ativo,
+    tipo: f.tipo || 'distribuidora', empresa: f.empresa || 'altafix', cnpj: f.cnpj || null
+  }));
+}
   if (d.grupos) state.grupos = d.grupos.map(g => ({ id: g.id, nome: g.nome }));
   if (d.vendedores && d.vendedores.length > 0) {
-    state.vendedores = d.vendedores.map(v => ({
-      id: v.id, user_id: v.user_id, nome: v.nome, email: v.email,
-      meta: Number(v.meta), metaTicket: Number(v.meta_ticket),
-      ativo: v.ativo, papel: v.papel,
-      supervisor: v.papel === 'diretor', filialId: v.filial_id
-    }));
+   state.vendedores = d.vendedores.map(v => ({
+  id: v.id, user_id: v.user_id, nome: v.nome, email: v.email,
+  meta: Number(v.meta), metaTicket: Number(v.meta_ticket),
+  ativo: v.ativo, papel: v.papel,
+  supervisor: v.papel === 'diretor', filialId: v.filial_id,
+  codigoExterno: v.codigo_externo || null
+}));
   }
   if (d.clientes && d.clientes.length > 0) {
     state.clientes = d.clientes.map(c => ({
-      id: c.id, filialId: c.filial_id, vendedor: c.vendedor_id,
-      nome: c.nome, codigo: c.codigo, cidade: c.cidade, uf: c.uf, cnpj: c.cnpj, telefone: c.telefone,
-      valorTotal: Number(c.valor_total), numCompras: c.num_compras,
-      ultimaCompra: c.ultima_compra, primeiraCompra: c.primeira_compra,
-      intervaloMedio: c.intervalo_medio, valorMedioMensal: Number(c.valor_medio_mensal),
-      _datas: []
-    }));
+  id: c.id, filialId: c.filial_id, vendedor: c.vendedor_id,
+  nome: c.nome, codigo: c.codigo, cidade: c.cidade, uf: c.uf, cnpj: c.cnpj, telefone: c.telefone,
+  valorTotal: Number(c.valor_total), numCompras: c.num_compras,
+  ultimaCompra: c.ultima_compra, primeiraCompra: c.primeira_compra,
+  intervaloMedio: c.intervalo_medio, valorMedioMensal: Number(c.valor_medio_mensal),
+  isConsumidor: !!c.is_consumidor,
+  _datas: []
+}));
   }
   if (d.produtos && d.produtos.length > 0) {
     state.produtos = d.produtos.map(p => ({

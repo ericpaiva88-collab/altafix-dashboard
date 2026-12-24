@@ -7,6 +7,7 @@ import { toast, escapeHtml, parseValorBR, uiConfirm, uiPrompt, uiAlert } from '.
 import { derivarHistorico } from '../calc.js';
 import { importar324, importar740, importar361, importarCadastroClientes, renderBasesStatus } from '../importer.js';
 import { sbSincronizarBasesPendentes, sbCarregarTudo, aplicarDadosDoBanco, sbTransferirCarteira } from '../supabase.js';
+import { injetarBotaoAutoCenter } from './autocenter_import.js';
 
 export function setupConfig() {
   setupDrop('drop-cadastro', 'cadastro-input', (files) => importarCadastroClientes(files, ui.escopoAtual), true, 'erp-status');
@@ -134,6 +135,7 @@ function setupDrop(dropId, inputId, handler, multiplos, statusId) {
 export function renderConfig() {
   renderBasesStatus();
   renderTabelaMetas();
+  try { injetarBotaoAutoCenter(); } catch (e) { console.error(e); }
 }
 
 function renderTabelaMetas() {
@@ -145,7 +147,7 @@ function renderTabelaMetas() {
     const metaDoMes = state.metas.find(m => m.vendedorId === v.id && m.mes === mesRef);
     const metaVal = metaDoMes ? metaDoMes.metaFaturamento : (v.meta || 0); const metaTkt = metaDoMes ? metaDoMes.metaTicket : (v.metaTicket || 0);
     const isAdm = v.papel === 'administrativo'; const isDiretor = v.papel === 'diretor'; const isSelf = session.vendedor && session.vendedor.id === v.id;
-    return `<tr data-id="${v.id}"><td><input type="text" data-field="nome" value="${escapeHtml(v.nome)}"></td><td><input type="email" data-field="email" value="${escapeHtml(v.email || '')}" placeholder="email@..."></td><td><select data-field="filialId">${filialOpts}</select></td><td class="num"><input type="text" data-field="meta" value="${metaVal}" style="text-align:right;"></td><td class="num"><input type="text" data-field="metaTicket" value="${metaTkt}" style="text-align:right;"></td><td style="text-align:center;">${isDiretor || isSelf ? '<span class="badge neutral" style="background:#E0E7FF;color:#3730A3;">DIRETOR</span>' : `<input type="checkbox" data-field="adm" ${isAdm ? 'checked' : ''}>`}</td><td style="text-align:center;"><input type="checkbox" data-field="ativo" ${v.ativo ? 'checked' : ''}></td><td style="text-align:center;"><button class="btn btn-sm" data-remover="${v.id}" style="color:var(--af-vermelho);">✕</button></td></tr>`;
+    return `<tr data-id="${v.id}"><td><input type="text" data-field="nome" value="${escapeHtml(v.nome)}"></td><td><input type="email" data-field="email" value="${escapeHtml(v.email || '')}" placeholder="email@..."></td><td><select data-field="filialId">${filialOpts}</select></td><td class="num"><input type="text" data-field="meta" value="${metaVal}" style="text-align:right;"></td><td class="num"><input type="text" data-field="metaTicket" value="${metaTkt}" style="text-align:right;"></td><td style="text-align:center;">${isDiretor || isSelf ? '<span class="badge neutral" style="background:#E0E7FF;color:#3730A3;">DIRETOR</span>' : v.papel === 'tecnico' ? '<span class="badge neutral" style="background:#FEF3C7;color:#92400E;">TÉCNICO</span>' : `<input type="checkbox" data-field="adm" ${isAdm ? 'checked' : ''}>`}</td><td style="text-align:center;"><input type="checkbox" data-field="ativo" ${v.ativo ? 'checked' : ''}></td><td style="text-align:center;"><button class="btn btn-sm" data-remover="${v.id}" style="color:var(--af-vermelho);">✕</button></td></tr>`;
   }).join('');
   tbody.querySelectorAll('[data-remover]').forEach(b => { b.onclick = async () => { const vId = b.dataset.remover; const conf = await uiConfirm('Remover vendedor?', 'Atenção'); if (conf) { const idx = state.vendedores.findIndex(x => x.id === vId); if (idx >= 0) { state.vendedores.splice(idx, 1); renderTabelaMetas(); } } }; });
 }
@@ -175,7 +177,9 @@ async function salvarMetasServidor() {
     const metaInput = tr.querySelector('[data-field="meta"]').value; const metaVal = metaInput ? (parseValorBR(metaInput) || 0) : 0;
     const metaTktInput = tr.querySelector('[data-field="metaTicket"]').value; const metaTkt = metaTktInput ? (parseValorBR(metaTktInput) || 0) : 0;
     let papel = 'vendedor'; const isSelf = session.vendedor && session.vendedor.id === orig.id;
-    if (orig.papel === 'diretor' || isSelf) { papel = 'diretor'; } else { const isAdm = tr.querySelector('[data-field="adm"]')?.checked || false; papel = isAdm ? 'administrativo' : 'vendedor'; }
+if (orig.papel === 'diretor' || isSelf) { papel = 'diretor'; }
+else if (orig.papel === 'tecnico') { papel = 'tecnico'; }
+else { const isAdm = tr.querySelector('[data-field="adm"]')?.checked || false; papel = isAdm ? 'administrativo' : 'vendedor'; }
     const ativo = tr.querySelector('[data-field="ativo"]').checked;
     vendedoresAtualizados.push({ id: orig.id, nome, email: email || null, filial_id: filialId, papel, ativo });
     if (metaVal > 0 || metaTkt > 0) { metasDoMes.push({ vendedor_id: orig.id, mes: mesRef, meta_faturamento: metaVal, meta_ticket: metaTkt }); }

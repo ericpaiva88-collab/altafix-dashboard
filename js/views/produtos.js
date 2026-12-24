@@ -543,15 +543,30 @@ function getContainer() {
 // ------------------------------------------------------------
 // Carregamento
 // ------------------------------------------------------------
+function escopoEhAutoCenter() {
+  return (state.filiais || []).some(f =>
+    f.tipo === 'auto_center' && filialNoEscopo(f.id, ui.escopoAtual)
+  );
+}
+
 async function getCountAtivos(force = false) {
-  if (!force && state._produtosCountAtivos != null) return state._produtosCountAtivos;
-  const { count, error } = await session.sb
+  if (!state._produtosCountAtivos || typeof state._produtosCountAtivos !== 'object') {
+    state._produtosCountAtivos = {};
+  }
+  const key = ui.escopoAtual || 'ALL';
+  if (!force && state._produtosCountAtivos[key] != null) return state._produtosCountAtivos[key];
+
+  let q = session.sb
     .from('produtos_cadastro')
     .select('codigo_interno', { count: 'exact', head: true })
     .eq('ativo', true);
+  if (!escopoEhAutoCenter()) q = q.not('tipo', 'eq', 'servico');
+
+  const { count, error } = await q;
   if (error) throw error;
-  state._produtosCountAtivos = count || 0;
-  return state._produtosCountAtivos;
+
+  state._produtosCountAtivos[key] = count || 0;
+  return count || 0;
 }
 
 async function getVendasPeriodo(ini, fim, force = false) {
