@@ -91,7 +91,7 @@ export function injetarBotaoAutoCenter() {
   box.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
       <div>
-        <h4 style="margin:0 0 4px; font-size:14px;">🏭 Auto Center — TOP PNEUS</h4>
+        <h4 style="margin:0 0 4px; font-size:14px;">🏭 Auto Center</h4>
         <p style="margin:0; font-size:12px; color:#92400E;">Importação dos relatórios 351 (Serviços) e 324 (Produtos) do MaxData.</p>
       </div>
       <button class="btn btn-primary" id="btn-import-autocenter">📥 Importar 351 + 324</button>
@@ -339,22 +339,22 @@ function parse324(rows) {
 // ------------------------------------------------------------
 async function garantirVendedores(linhas351, linhas324, filialId) {
   const pessoas = new Map();
-  linhas351.forEach(l => {
-    const t = l.tecnico;
-    if (t && t.codigo && !pessoas.has(t.codigo)) {
-      pessoas.set(t.codigo, { nome: t.nome, papel: 'tecnico' });
-    }
-  });
+  // Vendedores primeiro: quem vende e executa fica com o papel de vendedor
   linhas324.forEach(l => {
     const v = l.vendedor;
     if (v && v.codigo && !pessoas.has(v.codigo)) {
       pessoas.set(v.codigo, { nome: v.nome, papel: 'vendedor' });
     }
   });
-
+  linhas351.forEach(l => {
+    const t = l.tecnico;
+    if (t && t.codigo && !pessoas.has(t.codigo)) {
+      pessoas.set(t.codigo, { nome: t.nome, papel: 'tecnico' });
+    }
+  });
   const { data: existentes } = await session.sb
     .from('vendedores')
-    .select('id, codigo_externo, nome')
+    .select('id, codigo_externo, nome, ativo')
     .eq('filial_id', filialId);
 
   const mapa = {};
@@ -362,9 +362,23 @@ async function garantirVendedores(linhas351, linhas324, filialId) {
     if (v.codigo_externo) mapa[v.codigo_externo] = v.id;
   });
 
+  const porNome = {};
+  (existentes || []).forEach(v => {
+    if (v.ativo) porNome[normalizarNomeCliente(v.nome)] = v.id;
+  });
+
   const paraInserir = [];
+  const repetidos = []; // mesmo nome com outro código
+  const nomesNovos = new Set();
   for (const [codigo, info] of pessoas.entries()) {
+    const nome = normalizarNomeCliente(info.nome);
+    // Cadastro ativo com o mesmo código tem prioridade
+    const atual = (existentes || []).find(v => v.codigo_externo === codigo && v.ativo);
+    if (atual) continue;
+    if (porNome[nome]) { mapa[codigo] = porNome[nome]; continue; }
     if (mapa[codigo]) continue;
+    if (nomesNovos.has(nome)) { repetidos.push({ codigo, nome }); continue; }
+    nomesNovos.add(nome);
     paraInserir.push({
       nome: info.nome,
       filial_id: filialId,
@@ -381,10 +395,14 @@ async function garantirVendedores(linhas351, linhas324, filialId) {
     if (ins.error) throw new Error('Erro ao criar vendedores: ' + ins.error.message);
     const { data: novos } = await session.sb
       .from('vendedores')
-      .select('id, codigo_externo')
+      .select('id, codigo_externo, nome')
       .eq('filial_id', filialId);
-    (novos || []).forEach(v => { if (v.codigo_externo) mapa[v.codigo_externo] = v.id; });
+    (novos || []).forEach(v => {
+      if (v.codigo_externo && !mapa[v.codigo_externo]) mapa[v.codigo_externo] = v.id;
+      if (!porNome[normalizarNomeCliente(v.nome)]) porNome[normalizarNomeCliente(v.nome)] = v.id;
+    });
   }
+  repetidos.forEach(r => { mapa[r.codigo] = porNome[r.nome]; });
 
   return mapa;
 }
@@ -554,6 +572,24 @@ async function _executarImportacao(modal) {
       }
     });
 
+    // O 324 não traz a data da venda. Para vendas sem OS no 351, usa a data de
+    // abertura da OS com número mais próximo (a numeração é sequencial).
+    const osOrdenadas = Object.keys(osMap)
+      .map(n => ({ n: Number(n), data: osMap[n].abertura }))
+      .filter(o => o.n && o.data)
+      .sort((a, b) => a.n - b.n);
+    const dataEstimada = (venda) => {
+      const n = Number(venda);
+      if (!n || osOrdenadas.length === 0) return null;
+      let perto = osOrdenadas[0];
+      for (const o of osOrdenadas) {
+        if (Math.abs(o.n - n) < Math.abs(perto.n - n)) perto = o;
+      }
+      if (perto.data < per324.ini) return per324.ini;
+      if (perto.data > per324.fim) return per324.fim;
+      return perto.data;
+    };
+
     statusEl.textContent = 'Criando vendedores/técnicos...';
     const vendMap = await garantirVendedores(linhas351, linhas324, filialId);
 
@@ -597,8 +633,9 @@ async function _executarImportacao(modal) {
       const vendId = vendMap[l.vendedor.codigo];
       if (!vendId) return;
       const osInfo = osMap[l.venda];
-      const perIni = osInfo ? osInfo.abertura : per324.ini;
-      const perFim = osInfo ? osInfo.fechamento : per324.fim;
+      const estimada = osInfo ? null : dataEstimada(l.venda);
+      const perIni = osInfo ? osInfo.abertura : (estimada || per324.ini);
+      const perFim = osInfo ? osInfo.fechamento : (estimada || per324.fim);
       payload.push({
         filial_id: filialId,
         periodo_ini: perIni,

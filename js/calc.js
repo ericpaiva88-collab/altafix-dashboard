@@ -116,7 +116,7 @@ export function empresaDoEscopo(escopoAtual) {
   const temAC = ativas.some(f => f.tipo === 'auto_center');
   const temAlta = ativas.some(f => f.tipo !== 'auto_center');
   if (temAC && temAlta) return 'Grupo AFTP';
-  if (temAC) return 'TOP PNEUS';
+  if (temAC) return ativas.length === 1 ? ativas[0].nome : 'Auto Center';
   return 'Alta Fix';
 }
 
