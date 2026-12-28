@@ -94,6 +94,53 @@ export function escopoFilialAtiva(escopoAtual) {
   return e.tipo === 'filial' ? e.id : null;
 }
 
+function isFilialAutoCenter(filialId) {
+  if (!filialId) return false;
+  const f = (state.filiais || []).find(x => x.id === filialId);
+  return f ? f.tipo === 'auto_center' : false;
+}
+
+export function escopoIncluiAutoCenter(escopoAtual) {
+  return (state.filiais || []).some(f => f.tipo === 'auto_center' && filialNoEscopo(f.id, escopoAtual));
+}
+
+export function escopoEhAutoCenterPuro(escopoAtual) {
+  const ativas = (state.filiais || []).filter(f => f.ativo && filialNoEscopo(f.id, escopoAtual));
+  if (ativas.length === 0) return false;
+  return ativas.every(f => f.tipo === 'auto_center');
+}
+
+export function empresaDoEscopo(escopoAtual) {
+  const ativas = (state.filiais || []).filter(f => f.ativo && filialNoEscopo(f.id, escopoAtual));
+  if (ativas.length === 0) return 'Alta Fix';
+  const temAC = ativas.some(f => f.tipo === 'auto_center');
+  const temAlta = ativas.some(f => f.tipo !== 'auto_center');
+  if (temAC && temAlta) return 'Grupo AFTP';
+  if (temAC) return 'TOP PNEUS';
+  return 'Alta Fix';
+}
+
+export function tituloEscopo(escopoAtual) {
+  const e = parseEscopo(escopoAtual);
+  if (e.tipo === 'all') return 'Todas as filiais';
+  const empresa = empresaDoEscopo(escopoAtual);
+  const nome = escopoNome(escopoAtual);
+  if (empresa === nome) return nome;
+  return empresa + ' — ' + nome;
+}
+
+export function osCountNoEscopo(dataIni, dataFim, escopoAtual) {
+  let total = 0;
+  const arr = state.osMom || [];
+  for (let i = 0; i < arr.length; i++) {
+    const o = arr[i];
+    if (!o.data || o.data < dataIni || o.data > dataFim) continue;
+    if (!filialNoEscopo(o.filialId, escopoAtual)) continue;
+    total += Number(o.numOs) || 0;
+  }
+  return total;
+}
+
 export function matchVendedor(n, filialId) {
   if (!n) return null;
   const s = normalizarNomeCliente(n);
@@ -208,7 +255,23 @@ const atAdmin = ui.incluirAdministrativos
   const ftComMeta = ui.incluirAdministrativos
   ? ft
   : dados.filter(d => !d.vendedor.supervisor && d.meta > 0).reduce((s, d) => s + d.faturado, 0);
-  const pt = dados.reduce((s, d) => s + d.pedidos, 0);
+
+  let ptAlta = 0, ptAuto = 0;
+  dados.forEach(d => {
+    if (isFilialAutoCenter(d.vendedor.filialId)) ptAuto += d.pedidos;
+    else ptAlta += d.pedidos;
+  });
+  let osNoMes = 0;
+  let pt;
+  if (ptAuto > 0 || escopoIncluiAutoCenter(escopoAtual)) {
+    const ultimoDia = new Date(a, m + 1, 0).getDate();
+    const dIni = prefix + '-01';
+    const dFim = prefix + '-' + String(ultimoDia).padStart(2, '0');
+    osNoMes = osCountNoEscopo(dIni, dFim, escopoAtual);
+    pt = ptAlta + (osNoMes > 0 ? osNoMes : ptAuto);
+  } else {
+    pt = ptAlta;
+  }
   const tk = pt > 0 ? ft / pt : 0;
   const pm = mt > 0 ? (ftComMeta / mt) * 100 : 0;
 
@@ -230,7 +293,7 @@ const atAdmin = ui.incluirAdministrativos
   return {
     dados, dadosAdmin,
     metaTotal: mt, faturadoTotal: ft, faturadoComMeta: ftComMeta,
-    pedidosTotal: pt, ticketMedio: tk, pctMeta: pm,
+    pedidosTotal: pt, osTotal: osNoMes, ticketMedio: tk, pctMeta: pm,
     diasTrab: dt, diasFaltam: df, diasUteisTotal: du,
     ritmoEsperado: re, projecao: pr, falta: fl, porDia: pd,
     status: ftComMeta >= re ? 'ACIMA' : 'ABAIXO'
@@ -268,7 +331,20 @@ export function calcPeriodo(dataIni, dataFim, escopoAtual) {
   const dados = at.map(v => calcVendedorPeriodo(v, dataIni, dataFim, lancsFiltrados));
   
   const ft = dados.reduce((s, d) => s + d.faturado, 0);
-  const pt = dados.reduce((s, d) => s + d.pedidos, 0);
+
+  let ptAlta = 0, ptAuto = 0;
+  dados.forEach(d => {
+    if (isFilialAutoCenter(d.vendedor.filialId)) ptAuto += d.pedidos;
+    else ptAlta += d.pedidos;
+  });
+  let osNoPeriodo = 0;
+  let pt;
+  if (ptAuto > 0 || escopoIncluiAutoCenter(escopoAtual)) {
+    osNoPeriodo = osCountNoEscopo(dataIni, dataFim, escopoAtual);
+    pt = ptAlta + (osNoPeriodo > 0 ? osNoPeriodo : ptAuto);
+  } else {
+    pt = ptAlta;
+  }
   const tk = pt > 0 ? ft / pt : 0;
   
   let du = 0;
@@ -283,6 +359,7 @@ export function calcPeriodo(dataIni, dataFim, escopoAtual) {
     dados,
     faturadoTotal: ft,
     pedidosTotal: pt,
+    osTotal: osNoPeriodo,
     ticketMedio: tk,
     diasUteisTotal: du
   };

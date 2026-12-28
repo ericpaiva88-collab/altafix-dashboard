@@ -5,7 +5,8 @@
 import { state, ui, session } from '../state.js';
 import { fmtBRL, fmtPct, escapeHtml, isoDate, inicioSemana, diffDias, copiarTexto, abrirWhatsApp, normalizarNomeCliente, toast } from '../utils.js';
 import {
-  mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor, calcPeriodo, calcVendedorPeriodo, ehDiaUtil
+  mesRefAtual, calcFilial, calcVendedor, calcDiasUteisNoMes, calcDiasUteisDecorridos, escopoNome, filialNoEscopo, vendedoresNoEscopo, getMetaVendedor, calcPeriodo, calcVendedorPeriodo, ehDiaUtil,
+  empresaDoEscopo, tituloEscopo, escopoEhAutoCenterPuro
 } from '../calc.js';
 
 let chartMetaInstance = null;
@@ -75,9 +76,9 @@ function renderPainelMes() {
   const tituloEl = document.getElementById('painel-titulo');
   if (tituloEl) {
     const meses = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
-    tituloEl.textContent = isModoVendedor 
-      ? `Alta Fix — ${vendedorFoco.nome} · ${meses[m]}/${a}`
-      : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${meses[m]}/${a}`;
+    tituloEl.textContent = isModoVendedor
+      ? `${empresaDoEscopo(ui.escopoAtual)} — ${vendedorFoco.nome} · ${meses[m]}/${a}`
+      : `${tituloEscopo(ui.escopoAtual)} · ${meses[m]}/${a}`;
   }
 
   const elFalta = document.getElementById('painel-falta');
@@ -171,9 +172,9 @@ function renderPainelPeriodo(dataIni, dataFim) {
   if (tituloEl) {
     const dataIniFmt = dataIni.split('-').reverse().join('/');
     const dataFimFmt = dataFim.split('-').reverse().join('/');
-    tituloEl.textContent = isModoVendedor 
-      ? `Alta Fix — ${vendedorFoco.nome} · ${dataIniFmt} a ${dataFimFmt}`
-      : `Alta Fix — ${escopoNome(ui.escopoAtual)} · ${dataIniFmt} a ${dataFimFmt}`;
+    tituloEl.textContent = isModoVendedor
+      ? `${empresaDoEscopo(ui.escopoAtual)} — ${vendedorFoco.nome} · ${dataIniFmt} a ${dataFimFmt}`
+      : `${tituloEscopo(ui.escopoAtual)} · ${dataIniFmt} a ${dataFimFmt}`;
   }
 
   const faturado = f.faturadoTotal;
@@ -194,13 +195,14 @@ function renderPainelPeriodo(dataIni, dataFim) {
   const infoEl = document.getElementById('painel-dias-info');
   if (infoEl) infoEl.innerHTML = `${pedidos} pedidos · ${du} dias úteis no período`;
 
+  const ehAC = escopoEhAutoCenterPuro(ui.escopoAtual);
   const elFalta = document.getElementById('painel-falta');
   if (elFalta) {
-    elFalta.closest('.kpi-card').querySelector('.kpi-header').innerHTML = '<span>PEDIDOS</span>';
+    elFalta.closest('.kpi-card').querySelector('.kpi-header').innerHTML = `<span>${ehAC ? 'Nº DE OS' : 'PEDIDOS'}</span>`;
     elFalta.innerHTML = pedidos;
   }
   const faltaHint = document.getElementById('painel-falta-hint');
-  if (faltaHint) faltaHint.innerHTML = 'Pedidos realizados';
+  if (faltaHint) faltaHint.innerHTML = ehAC ? 'Ordens de Serviço fechadas' : 'Pedidos realizados';
 
   const elProj = document.getElementById('painel-projecao');
   if (elProj) {
@@ -208,7 +210,7 @@ function renderPainelPeriodo(dataIni, dataFim) {
     elProj.innerHTML = fmtBRL(tk);
   }
   const projHint = document.getElementById('painel-projecao-hint');
-  if (projHint) projHint.innerHTML = 'Valor médio por pedido';
+  if (projHint) projHint.innerHTML = ehAC ? 'Valor médio por OS' : 'Valor médio por pedido';
 
   const elDia = document.getElementById('painel-precisadia');
   if (elDia) {

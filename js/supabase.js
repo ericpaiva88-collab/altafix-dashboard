@@ -139,7 +139,7 @@ export async function sbCarregarTudo(lite = false) {
     lancamentos: [], comparativo: [], cidades: [], metas: [],
     produtosMes: [], vendasItens: [], ligacoes: [], ligacoesVendas: [],
     clientesImportacoes: [], notas1a1: [], planosAcao: [],
-    acoesTratadas: {}, config: {}, _falhas: []
+    acoesTratadas: {}, config: {}, osMom: [], _falhas: []
   };
 
   const promessas = [];
@@ -154,6 +154,7 @@ export async function sbCarregarTudo(lite = false) {
   promessas.push(['ligacoes',           sbFetchAll('ligacoes', { order: [{ column: 'id' }] })]);
   promessas.push(['notas_1a1',          sbFetchAll('notas_1a1', { order: [{ column: 'id' }] })]);
   promessas.push(['planos_acao',        sbFetchAll('planos_acao', { order: [{ column: 'id' }] })]);
+  promessas.push(['os_mom',             sbFetchAll('os_mom', { order: [{ column: 'data' }, { column: 'filial_id' }] })]);
 
   if (!lite) {
     promessas.push(['produtos',           sbFetchAll('produtos', { order: [{ column: 'codigo' }, { column: 'filial_id' }, { column: 'id' }] })]);
@@ -212,6 +213,7 @@ export async function sbCarregarTudo(lite = false) {
       case 'clientes_importacoes': out.clientesImportacoes = r.value.data; break;
       case 'notas_1a1':            out.notas1a1 = r.value.data; break;
       case 'planos_acao':          out.planosAcao = r.value.data; break;
+      case 'os_mom':               out.osMom = r.value.data; break;
       case 'acoes_tratadas':
         r.value.data.forEach(a => { out.acoesTratadas[a.acao_id] = new Date(a.tratado_em).getTime(); });
         break;
@@ -344,6 +346,13 @@ export function aplicarDadosDoBanco(d) {
     state.planosAcao = d.planosAcao.map(p => ({
       id: p.id, filialId: p.filial_id, vendedorId: p.vendedor_id, mes: p.mes,
       descricao: p.descricao, impacto: p.impacto, prazo: p.prazo, status: p.status
+    }));
+  }
+  if (d.osMom) {
+    state.osMom = d.osMom.map(o => ({
+      filialId: o.filial_id,
+      data: o.data,
+      numOs: Number(o.num_os) || 0
     }));
   }
   if (d.acoesTratadas) state.acoesTratadas = Object.assign(state.acoesTratadas, d.acoesTratadas);
