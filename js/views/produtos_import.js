@@ -143,8 +143,7 @@ async function _executarImportacao(modal) {
 
     const paraInativar = (ativosRows || [])
       .map(a => a.codigo_interno)
-      // Serviços do auto center (SRV-) não vêm no 331 e não devem ser inativados
-      .filter(c => !codigosAtuais.has(c) && !String(c).startsWith('SRV-'));
+      .filter(c => !codigosAtuais.has(c));
 
     for (let i = 0; i < paraInativar.length; i += 200) {
       const batch = paraInativar.slice(i, i + 200);

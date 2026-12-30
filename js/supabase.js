@@ -139,7 +139,7 @@ export async function sbCarregarTudo(lite = false) {
     lancamentos: [], comparativo: [], cidades: [], metas: [],
     produtosMes: [], vendasItens: [], ligacoes: [], ligacoesVendas: [],
     clientesImportacoes: [], notas1a1: [], planosAcao: [],
-    acoesTratadas: {}, config: {}, osMom: [], _falhas: []
+    acoesTratadas: {}, config: {}, _falhas: []
   };
 
   const promessas = [];
@@ -154,7 +154,6 @@ export async function sbCarregarTudo(lite = false) {
   promessas.push(['ligacoes',           sbFetchAll('ligacoes', { order: [{ column: 'id' }] })]);
   promessas.push(['notas_1a1',          sbFetchAll('notas_1a1', { order: [{ column: 'id' }] })]);
   promessas.push(['planos_acao',        sbFetchAll('planos_acao', { order: [{ column: 'id' }] })]);
-  promessas.push(['os_mom',             sbFetchAll('os_mom', { order: [{ column: 'data' }, { column: 'filial_id' }] })]);
 
   if (!lite) {
     promessas.push(['produtos',           sbFetchAll('produtos', { order: [{ column: 'codigo' }, { column: 'filial_id' }, { column: 'id' }] })]);
@@ -182,7 +181,6 @@ export async function sbCarregarTudo(lite = false) {
     ] })]);
   }
 
-  out._consultadas = promessas.map(p => p[0]);
   const resultados = await Promise.allSettled(promessas.map(p => p[1]));
 
   resultados.forEach((r, i) => {
@@ -214,7 +212,6 @@ export async function sbCarregarTudo(lite = false) {
       case 'clientes_importacoes': out.clientesImportacoes = r.value.data; break;
       case 'notas_1a1':            out.notas1a1 = r.value.data; break;
       case 'planos_acao':          out.planosAcao = r.value.data; break;
-      case 'os_mom':               out.osMom = r.value.data; break;
       case 'acoes_tratadas':
         r.value.data.forEach(a => { out.acoesTratadas[a.acao_id] = new Date(a.tratado_em).getTime(); });
         break;
@@ -232,42 +229,27 @@ export async function sbCarregarTudo(lite = false) {
 // ============================================================
 
 export function aplicarDadosDoBanco(d) {
- if (d.filiais && d.filiais.length > 0) {
-  state.filiais = d.filiais.map(f => ({
-    id: f.id, nome: f.nome, uf: f.uf, grupoId: f.grupo_id, ativo: f.ativo,
-    tipo: f.tipo || 'distribuidora', empresa: f.empresa || 'altafix', cnpj: f.cnpj || null
-  }));
-}
+  if (d.filiais && d.filiais.length > 0) {
+    state.filiais = d.filiais.map(f => ({ id: f.id, nome: f.nome, uf: f.uf, grupoId: f.grupo_id, ativo: f.ativo }));
+  }
   if (d.grupos) state.grupos = d.grupos.map(g => ({ id: g.id, nome: g.nome }));
   if (d.vendedores && d.vendedores.length > 0) {
-   state.vendedores = d.vendedores.map(v => ({
-  id: v.id, user_id: v.user_id, nome: v.nome, email: v.email,
-  meta: Number(v.meta), metaTicket: Number(v.meta_ticket),
-  ativo: v.ativo, papel: v.papel,
-  supervisor: v.papel === 'diretor', filialId: v.filial_id,
-  codigoExterno: v.codigo_externo || null
-}));
+    state.vendedores = d.vendedores.map(v => ({
+      id: v.id, user_id: v.user_id, nome: v.nome, email: v.email,
+      meta: Number(v.meta), metaTicket: Number(v.meta_ticket),
+      ativo: v.ativo, papel: v.papel,
+      supervisor: v.papel === 'diretor', filialId: v.filial_id
+    }));
   }
-  const consultou = (nome, chave) => Array.isArray(d._consultadas)
-    ? d._consultadas.includes(nome) : Array.isArray(d[chave]);
-  const falhou = nome => (d._falhas || []).some(f => {
-    if (f.tabela !== nome) return false;
-    console.error('[Clientes] Falha na consulta de ' + nome + ':', f.erro);
-    return true;
-  });
-  if (consultou('clientes', 'clientes')) {
-    // Uma resposta vazia é válida. Nunca deixar uma carteira antiga na tela.
-    const erro = falhou('clientes');
-    state._cargaCarteira.clientes = erro ? 'erro' : 'ok';
-    state.clientes = (erro ? [] : (d.clientes || [])).filter(Boolean).map(c => ({
-  id: c.id, filialId: c.filial_id, vendedor: c.vendedor_id,
-  nome: c.nome, codigo: c.codigo, cidade: c.cidade, uf: c.uf, cnpj: c.cnpj, telefone: c.telefone,
-  valorTotal: Number(c.valor_total), numCompras: c.num_compras,
-  ultimaCompra: c.ultima_compra, primeiraCompra: c.primeira_compra,
-  intervaloMedio: c.intervalo_medio, valorMedioMensal: Number(c.valor_medio_mensal),
-  isConsumidor: !!c.is_consumidor,
-  _datas: []
-}));
+  if (d.clientes && d.clientes.length > 0) {
+    state.clientes = d.clientes.map(c => ({
+      id: c.id, filialId: c.filial_id, vendedor: c.vendedor_id,
+      nome: c.nome, codigo: c.codigo, cidade: c.cidade, uf: c.uf, cnpj: c.cnpj, telefone: c.telefone,
+      valorTotal: Number(c.valor_total), numCompras: c.num_compras,
+      ultimaCompra: c.ultima_compra, primeiraCompra: c.primeira_compra,
+      intervaloMedio: c.intervalo_medio, valorMedioMensal: Number(c.valor_medio_mensal),
+      _datas: []
+    }));
   }
   if (d.produtos && d.produtos.length > 0) {
     state.produtos = d.produtos.map(p => ({
@@ -340,10 +322,8 @@ export function aplicarDadosDoBanco(d) {
       valorVenda: Number(lv.valor_venda) || 0, diasEntre: lv.dias_entre
     }));
   }
-  if (consultou('clientes_importacoes', 'clientesImportacoes')) {
-    const erro = falhou('clientes_importacoes');
-    state._cargaCarteira.historico = erro ? 'erro' : 'ok';
-    state.clientesImportacoes = (erro ? [] : (d.clientesImportacoes || [])).filter(Boolean).map(r => ({
+  if (d.clientesImportacoes && d.clientesImportacoes.length > 0) {
+    state.clientesImportacoes = d.clientesImportacoes.map(r => ({
       filialId: r.filial_id, periodoIni: r.periodo_ini, periodoFim: r.periodo_fim,
       clienteNorm: r.cliente_norm, nome: r.nome, codigo: r.codigo, cidade: r.cidade, uf: r.uf,
       vendedor: r.vendedor_id, valor: Number(r.valor) || 0,
@@ -359,13 +339,6 @@ export function aplicarDadosDoBanco(d) {
     state.planosAcao = d.planosAcao.map(p => ({
       id: p.id, filialId: p.filial_id, vendedorId: p.vendedor_id, mes: p.mes,
       descricao: p.descricao, impacto: p.impacto, prazo: p.prazo, status: p.status
-    }));
-  }
-  if (d.osMom) {
-    state.osMom = d.osMom.map(o => ({
-      filialId: o.filial_id,
-      data: o.data,
-      numOs: Number(o.num_os) || 0
     }));
   }
   if (d.acoesTratadas) state.acoesTratadas = Object.assign(state.acoesTratadas, d.acoesTratadas);

@@ -1,6 +1,6 @@
 // ============================================================
-// views/produtos.js — Produtos & Serviços (Inteligência Comercial)
-// Fonte: produtos_cadastro (331) + vendas_itens_produto_cliente_mom (324/351)
+// views/produtos.js — Produtos (Inteligência Comercial)
+// Fonte: produtos_cadastro (331) + vendas_itens_produto_cliente_mom (324)
 // ============================================================
 
 import { state, ui, session } from '../state.js';
@@ -17,24 +17,18 @@ const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
 
 const PAGE_SIZE = 50;
 
-const TIPO_LABEL = { servico: 'Serviços', peca: 'Peças', pneu: 'Pneus' };
-const TIPO_LABEL_SING = { servico: 'SERVIÇO', peca: 'PEÇA', pneu: 'PNEU' };
-
 const _ui = {
   periodo: null,
   busca: '',
   grupo: '',
   fabricante: '',
-  servico: '',
   quick: 'todos',
   sortCol: 'valor',
   sortDir: 'desc',
-  page: 1,
-  tipoReceita: 'todos'
+  page: 1
 };
 
 let _dadosAtuais = null;
-let _rebuilding = false;
 
 // ------------------------------------------------------------
 // Utilidades
@@ -546,33 +540,18 @@ function getContainer() {
        })();
 }
 
-function escopoIncluiAutoCenter() {
-  return (state.filiais || []).some(f =>
-    f.tipo === 'auto_center' && filialNoEscopo(f.id, ui.escopoAtual)
-  );
-}
-
 // ------------------------------------------------------------
 // Carregamento
 // ------------------------------------------------------------
 async function getCountAtivos(force = false) {
-  if (!state._produtosCountAtivos || typeof state._produtosCountAtivos !== 'object') {
-    state._produtosCountAtivos = {};
-  }
-  const key = ui.escopoAtual || 'ALL';
-  if (!force && state._produtosCountAtivos[key] != null) return state._produtosCountAtivos[key];
-
-  let q = session.sb
+  if (!force && state._produtosCountAtivos != null) return state._produtosCountAtivos;
+  const { count, error } = await session.sb
     .from('produtos_cadastro')
     .select('codigo_interno', { count: 'exact', head: true })
     .eq('ativo', true);
-  if (!escopoIncluiAutoCenter()) q = q.not('tipo', 'eq', 'servico');
-
-  const { count, error } = await q;
   if (error) throw error;
-
-  state._produtosCountAtivos[key] = count || 0;
-  return count || 0;
+  state._produtosCountAtivos = count || 0;
+  return state._produtosCountAtivos;
 }
 
 async function getVendasPeriodo(ini, fim, force = false) {
@@ -585,7 +564,7 @@ async function getVendasPeriodo(ini, fim, force = false) {
   const data = await fetchAllPaginado(() =>
     session.sb
       .from('vendas_itens_produto_cliente_mom')
-      .select('filial_id, periodo_ini, periodo_fim, produto_codigo, cliente_norm, vendedor_id, valor, qtd, produto_descricao, tipo_receita')
+      .select('filial_id, periodo_ini, periodo_fim, produto_codigo, cliente_norm, vendedor_id, valor, qtd, produto_descricao')
       .gte('periodo_fim', ini)
       .lte('periodo_ini', fim)
       .order('periodo_ini', { ascending: true })
@@ -594,7 +573,6 @@ async function getVendasPeriodo(ini, fim, force = false) {
       .order('cliente_norm', { ascending: true })
       .order('vendedor_id', { ascending: true })
       .order('filial_id', { ascending: true })
-      .order('tipo_receita', { ascending: true })
   );
 
   state._produtosCacheVendas[key] = data || [];
@@ -662,12 +640,7 @@ export async function renderProdutos() {
     vendasAnt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
     const metaCache = await getMetaProdutos([...codigos]);
 
-    let dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, _ui.tipoReceita);
-    if (_ui.tipoReceita !== 'todos' && (dados.tiposDisponiveis || []).indexOf(_ui.tipoReceita) < 0) {
-      _ui.tipoReceita = 'todos';
-      _ui.servico = '';
-      dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, _ui.tipoReceita);
-    }
+    const dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos);
     _dadosAtuais = dados;
 
     container.innerHTML = buildHTML(dados, per);
@@ -681,54 +654,10 @@ export async function renderProdutos() {
 
 window._renderProdutos = renderProdutos;
 
-async function rebuildFromCache() {
-  if (_rebuilding) return;
-  _rebuilding = true;
-  try {
-    const per = resolverPeriodoAtual();
-    if (!per) { getContainer().innerHTML = renderErro({ message: 'Período inválido.' }); return; }
-    const container = getContainer();
-    const [vendasAt, vendasAnt, totalAtivos] = await Promise.all([
-      getVendasPeriodo(per.ini, per.fim),
-      getVendasPeriodo(per.antIni, per.antFim),
-      getCountAtivos()
-    ]);
-    const codigos = new Set();
-    vendasAt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
-    vendasAnt.forEach(v => { if (v.produto_codigo) codigos.add(v.produto_codigo); });
-    const metaCache = await getMetaProdutos([...codigos]);
-    let dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, _ui.tipoReceita);
-    if (_ui.tipoReceita !== 'todos' && (dados.tiposDisponiveis || []).indexOf(_ui.tipoReceita) < 0) {
-      _ui.tipoReceita = 'todos';
-      _ui.servico = '';
-      dados = computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, _ui.tipoReceita);
-    }
-    _dadosAtuais = dados;
-    container.innerHTML = buildHTML(dados, per);
-    bindEventos(container, dados, per);
-    renderTabela();
-  } catch (err) {
-    console.error('[Produtos] rebuild:', err);
-  } finally {
-    _rebuilding = false;
-  }
-}
-
 // ------------------------------------------------------------
 // Cálculo
 // ------------------------------------------------------------
-function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFiltro) {
-  const tiposDisp = new Set();
-  vendasAt.forEach(v => { if (v.tipo_receita) tiposDisp.add(v.tipo_receita); });
-  vendasAnt.forEach(v => { if (v.tipo_receita) tiposDisp.add(v.tipo_receita); });
-
-  const filtrarTipo = (arr) => {
-    if (!tipoFiltro || tipoFiltro === 'todos') return arr;
-    return arr.filter(v => (v.tipo_receita || 'peca') === tipoFiltro);
-  };
-  const vAt = filtrarTipo(vendasAt);
-  const vAnt = filtrarTipo(vendasAnt);
-
+function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos) {
   const adminIds = ui.incluirAdministrativos
     ? new Set()
     : new Set((state.vendedores || []).filter(v => v.papel === 'administrativo').map(v => v.id));
@@ -756,11 +685,10 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
       const val = (Number(v.valor) || 0) * f;
       const qtd = (Number(v.qtd) || 0) * f;
 
-      if (!alvo[cod]) alvo[cod] = { valor: 0, qtd: 0, desc: v.produto_descricao || '', tipoReceita: v.tipo_receita || 'peca' };
+      if (!alvo[cod]) alvo[cod] = { valor: 0, qtd: 0, desc: v.produto_descricao || '' };
       alvo[cod].valor += val;
       alvo[cod].qtd += qtd;
       if (!alvo[cod].desc && v.produto_descricao) alvo[cod].desc = v.produto_descricao;
-      if (v.tipo_receita) alvo[cod].tipoReceita = v.tipo_receita;
 
       if (ehAtual) {
         const cli = v.cliente_norm;
@@ -774,14 +702,14 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
     });
   }
 
-  agrega(vAt, per.ini, per.fim, agAt, true);
-  agrega(vAnt, per.antIni, per.antFim, agAnt, false);
+  agrega(vendasAt, per.ini, per.fim, agAt, true);
+  agrega(vendasAnt, per.antIni, per.antFim, agAnt, false);
 
   const todosCodigos = new Set([...Object.keys(agAt), ...Object.keys(agAnt)]);
   const ranking = [];
 
   todosCodigos.forEach(cod => {
-    const a = agAt[cod] || { valor: 0, qtd: 0, desc: '', tipoReceita: 'peca' };
+    const a = agAt[cod] || { valor: 0, qtd: 0, desc: '' };
     const b = agAnt[cod] || { valor: 0, qtd: 0, desc: '' };
     const meta = cod === '__SEM_CODIGO__' ? null : metaCache[cod];
 
@@ -796,8 +724,6 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
     else if (deltaPct != null && deltaPct >= 10) status = 'cresceu';
     else if (deltaPct != null && deltaPct <= -10) status = 'caiu';
 
-    const tipoReceita = a.tipoReceita || 'peca';
-
     ranking.push({
       codigo: cod,
       semCadastro: cod === '__SEM_CODIGO__' || !meta,
@@ -806,7 +732,6 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
       grupo: meta ? (meta.grupo || 'Sem grupo') : 'Sem cadastro 331',
       fabricante: meta ? (meta.fabricante || 'Sem fabricante') : 'Sem cadastro 331',
       unidade: meta ? meta.unidade : '',
-      tipoReceita,
       valor: a.valor,
       qtd: a.qtd,
       valorAnt: b.valor,
@@ -839,9 +764,7 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
     p.concentrado = (maxV / p.valor) >= 0.8;
   });
 
-  const mixGrupo = (tipoFiltro === 'servico')
-    ? agruparMix(faturados, 'descricao')
-    : agruparMix(faturados, 'grupo');
+  const mixGrupo = agruparMix(faturados, 'grupo');
   const mixFabricante = agruparMix(faturados, 'fabricante');
 
   const cairam = ranking.filter(p => p.status === 'caiu').sort((a, b) => a.delta - b.delta).slice(0, 8);
@@ -854,18 +777,10 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
   const curvaA = faturados.filter(p => p.curva === 'A');
   const topProduto = faturados[0] || null;
 
-  let fatServico = 0, fatPeca = 0, fatPneu = 0;
-  faturados.forEach(p => {
-    if (p.tipoReceita === 'servico') fatServico += p.valor;
-    else if (p.tipoReceita === 'pneu') fatPneu += p.valor;
-    else fatPeca += p.valor;
-  });
-
   ranking.sort((a, b) => b.valor - a.valor);
 
   return {
     per, totalAtivos,
-    tiposDisponiveis: [...tiposDisp],
     kpis: {
       faturamento: totalFat,
       qtd: faturados.reduce((s, p) => s + p.qtd, 0),
@@ -873,11 +788,7 @@ function computeDados(vendasAt, vendasAnt, metaCache, per, totalAtivos, tipoFilt
       produtosPararam,
       totalAtivos,
       topProduto,
-      curvaA,
-      fatServico,
-      fatPeca,
-      fatPneu,
-      fatProduto: fatPeca + fatPneu
+      curvaA
     },
     ranking,
     mixGrupo,
@@ -907,9 +818,8 @@ function agruparMix(lista, campo) {
 // HTML
 // ------------------------------------------------------------
 function renderSkeleton() {
-  const h1 = escopoIncluiAutoCenter() ? 'Produtos & Serviços' : 'Produtos';
   return `
-    <h1 style="font-size:22px; margin:0 0 4px;">${h1}</h1>
+    <h1 style="font-size:22px; margin:0 0 4px;">Produtos</h1>
     <p style="color:#64748b; font-size:13px; margin:0 0 16px;">Análise comercial — base do relatório 331 + vendas 324.</p>
     <div class="prod-kpi-grid">
       ${'<div class="kpi-card"><div class="skeleton skeleton-text" style="width:60%;height:11px;margin-bottom:14px;"></div><div class="skeleton" style="height:32px;width:75%;border-radius:4px;"></div></div>'.repeat(5)}
@@ -975,39 +885,16 @@ function buildPeriodoSelect(per) {
 
 function buildHTML(d, per) {
   const k = d.kpis;
-  const tipoAtual = _ui.tipoReceita;
-  const h1 = escopoIncluiAutoCenter() ? 'Produtos & Serviços' : 'Produtos';
 
   const topDesc = k.topProduto ? k.topProduto.descricao : '—';
   const topVal = k.topProduto ? fmtBRL(k.topProduto.valor) : '—';
   const topPct = k.topProduto ? k.topProduto.pct.toFixed(1) + '% do total' : '';
   const pctCurvaA = k.produtosVendidos > 0 ? ((k.curvaA.length / k.produtosVendidos) * 100).toFixed(0) : 0;
 
-  const tipoSufixo = tipoAtual === 'todos' ? '' : ('EM ' + (TIPO_LABEL_SING[tipoAtual] || tipoAtual.toUpperCase()));
-  const labelFat = tipoAtual === 'todos' ? `FATURAMENTO ${per.rotuloAtual}` : `FATURAMENTO ${tipoSufixo}`;
-  const labelVend = tipoAtual === 'todos' ? `VENDIDOS ${per.rotuloAtual}` : `VENDIDOS ${tipoSufixo}`;
-  const labelTop = tipoAtual === 'todos' ? 'TOP PRODUTO' : ('TOP ' + (TIPO_LABEL_SING[tipoAtual] || 'PRODUTO'));
-
-  let hintFat;
-  if (tipoAtual === 'todos' && escopoIncluiAutoCenter() && (k.fatServico > 0 || k.fatProduto > 0)) {
-    const partes = [];
-    if (k.fatServico > 0) partes.push('Serv. ' + fmtBRL(k.fatServico));
-    if (k.fatProduto > 0) partes.push('Prod. ' + fmtBRL(k.fatProduto));
-    hintFat = partes.join(' · ');
-  } else {
-    hintFat = `${fmtNum(k.qtd, 0)} un. · ${escapeHtml(per.label)}`;
-  }
-
-  const mixGrupoTitulo = tipoAtual === 'servico' ? 'Mix por Serviço' : 'Mix por Grupo (Família)';
-  const mixGrupoCampo = tipoAtual === 'servico' ? 'servico' : 'grupo';
-  const mostrarMixFabricante = tipoAtual !== 'servico';
-
-  const mixGridStyle = mostrarMixFabricante ? '' : 'grid-template-columns:1fr;';
-
   return `
     <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:10px; gap:12px; flex-wrap:wrap;">
       <div>
-        <h1 style="font-size:22px; margin:0;">${h1}</h1>
+        <h1 style="font-size:22px; margin:0;">Produtos</h1>
         <p style="color:#64748b; font-size:13px; margin:4px 0 0;">Análise comercial — base do relatório 331 + vendas 324.</p>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1026,18 +913,18 @@ function buildHTML(d, per) {
     </div>
 
     <div class="prod-kpi-grid">
-      <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os itens ${escapeHtml(per.rotuloNoPeriodo)}">
-        <div class="kpi-header">${labelFat}</div>
+      <div class="kpi-card prod-kpi-card prod-kpi-money" data-kpi="todos" title="Ver todos os produtos ${escapeHtml(per.rotuloNoPeriodo)}">
+        <div class="kpi-header">FATURAMENTO ${per.rotuloAtual}</div>
         <div class="kpi-value">${fmtBRL(k.faturamento)}</div>
-        <div class="kpi-hint">${hintFat}</div>
+        <div class="kpi-hint">${fmtNum(k.qtd, 0)} un. · ${escapeHtml(per.label)}</div>
       </div>
-      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="todos" title="Itens com venda ${escapeHtml(per.rotuloNoPeriodo)}">
-        <div class="kpi-header">${labelVend}</div>
+      <div class="kpi-card prod-kpi-card prod-kpi-num" data-kpi="todos" title="Produtos com venda ${escapeHtml(per.rotuloNoPeriodo)}">
+        <div class="kpi-header">VENDIDOS ${per.rotuloAtual}</div>
         <div class="kpi-value">${fmtNum(k.produtosVendidos, 0)}</div>
         <div class="kpi-hint">de ${fmtNum(k.totalAtivos, 0)} ativos no 331</div>
       </div>
-      <div class="kpi-card prod-kpi-card prod-kpi-top" data-kpi="top" title="Clique para abrir o ${labelTop.toLowerCase()}">
-        <div class="kpi-header">${labelTop}</div>
+      <div class="kpi-card prod-kpi-card prod-kpi-top" data-kpi="top" title="Clique para abrir o Produto 360">
+        <div class="kpi-header">TOP PRODUTO</div>
         <div class="kpi-value">${escapeHtml(topDesc)}</div>
         <div class="kpi-hint">${topVal} · ${topPct}</div>
       </div>
@@ -1053,28 +940,27 @@ function buildHTML(d, per) {
       </div>
     </div>
 
-    <div class="prod-mix-grid" style="${mixGridStyle}">
+    <div class="prod-mix-grid">
       <div class="card-painel" style="padding:14px 16px; min-width:0;">
         <div class="pmix-head">
-          <h3 style="font-size:14px; margin:0;">${mixGrupoTitulo}</h3>
+          <h3 style="font-size:14px; margin:0;">Mix por Grupo (Família)</h3>
           <span id="mix-grupo-status" style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
         </div>
-        <div id="prod-mix-grupo">${renderMixHtml(d.mixGrupo, mixGrupoCampo)}</div>
+        <div id="prod-mix-grupo">${renderMixHtml(d.mixGrupo, 'grupo')}</div>
       </div>
-      ${mostrarMixFabricante ? `
       <div class="card-painel" style="padding:14px 16px; min-width:0;">
         <div class="pmix-head">
           <h3 style="font-size:14px; margin:0;">Mix por Fabricante</h3>
           <span id="mix-fabricante-status" style="font-size:11px; color:#94a3b8;">clique para filtrar</span>
         </div>
         <div id="prod-mix-fabricante">${renderMixHtml(d.mixFabricante, 'fabricante')}</div>
-      </div>` : ''}
+      </div>
     </div>
 
     <div class="card-painel" style="padding:14px 16px; margin-bottom:18px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
         <h3 style="font-size:14px; margin:0;">Alertas de Mix</h3>
-        <span style="font-size:11px; color:#94a3b8;">clique em um item para abrir o ${tipoAtual === 'servico' ? 'Serviço 360' : 'Produto 360'}</span>
+        <span style="font-size:11px; color:#94a3b8;">clique em um produto para abrir o Produto 360</span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:16px;">
         ${renderAlertaCol('🔻 Cairam ' + per.rotuloNoPeriodo, d.alertas.cairam, 'var(--af-vermelho)', p => fmtBRL(Math.abs(p.delta)))}
@@ -1086,12 +972,11 @@ function buildHTML(d, per) {
 
     <div class="card-painel" id="prod-ranking-card">
       <div style="padding:14px 16px; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-        <h3 style="font-size:15px; margin:0;">Ranking Comercial de ${tipoAtual === 'servico' ? 'Serviços' : (tipoAtual === 'peca' ? 'Peças' : (tipoAtual === 'pneu' ? 'Pneus' : 'Produtos'))}</h3>
+        <h3 style="font-size:15px; margin:0;">Ranking Comercial de Produtos</h3>
         <span id="prod-count" style="font-size:12px; color:#64748b;"></span>
       </div>
 
       <div style="padding:12px 16px 8px;">
-        <div class="prod-chip-row" id="prod-tipo-chips" style="display:none;"></div>
         <div class="prod-chip-row" id="prod-chips"></div>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <input id="prod-busca" placeholder="Buscar código, código do fabricante ou descrição..." value="${escapeHtml(_ui.busca)}" style="flex:1; min-width:200px; padding:8px 12px; border:1px solid #cbd5e1; border-radius:6px; font-size:13px;">
@@ -1142,10 +1027,7 @@ function renderMixHtml(arr, campo) {
   const max = arr[0].valor || 1;
   return arr.map(x => {
     const w = (x.valor / max) * 100;
-    let ativo = false;
-    if (campo === 'grupo') ativo = _ui.grupo === x.nome;
-    else if (campo === 'fabricante') ativo = _ui.fabricante === x.nome;
-    else if (campo === 'servico') ativo = _ui.servico === x.nome;
+    const ativo = campo === 'grupo' ? (_ui.grupo === x.nome) : (_ui.fabricante === x.nome);
     return `
       <div class="pmix-bar ${ativo ? 'active' : ''}"
            data-mix-campo="${campo}"
@@ -1192,10 +1074,10 @@ const CHIPS = [
   { id: 'multicliente', label: '2+ clientes' }
 ];
 
+// Filtros "base" (busca, grupo, fabricante) — sem o chip
 function passaBase(p) {
   if (_ui.grupo && p.grupo !== _ui.grupo) return false;
   if (_ui.fabricante && p.fabricante !== _ui.fabricante) return false;
-  if (_ui.servico && p.descricao !== _ui.servico) return false;
   if (_ui.busca) {
     const busca = _ui.busca.trim().toLowerCase();
     const alvo = (p.codigo + ' ' + (p.codigoFabricante || '') + ' ' + p.descricao).toLowerCase();
@@ -1258,33 +1140,6 @@ function renderTabela() {
   const d = _dadosAtuais;
   if (!d) return;
 
-  // Chips de tipo de receita (só aparecem quando há mais de um tipo disponível)
-  const tipoChipsEl = document.getElementById('prod-tipo-chips');
-  if (tipoChipsEl) {
-    const tipos = d.tiposDisponiveis || [];
-    if (tipos.length > 1) {
-      tipoChipsEl.style.display = 'flex';
-      const itens = [{ v: 'todos', label: 'Tudo' }].concat(tipos.map(t => ({ v: t, label: TIPO_LABEL[t] || t })));
-      tipoChipsEl.innerHTML = itens.map(it => {
-        const ativo = _ui.tipoReceita === it.v ? 'active' : '';
-        return `<button class="prod-chip ${ativo}" data-tipo-chip="${it.v}">${it.label}</button>`;
-      }).join('');
-      tipoChipsEl.querySelectorAll('[data-tipo-chip]').forEach(btn => {
-        btn.onclick = () => {
-          const novo = btn.dataset.tipoChip;
-          if (_ui.tipoReceita === novo) return;
-          _ui.tipoReceita = novo;
-          _ui.page = 1;
-          _ui.servico = '';
-          rebuildFromCache();
-        };
-      });
-    } else {
-      tipoChipsEl.style.display = 'none';
-      tipoChipsEl.innerHTML = '';
-    }
-  }
-
   const chipsEl = document.getElementById('prod-chips');
   if (chipsEl) {
     const baseFiltrada = d.ranking.filter(passaBase);
@@ -1326,14 +1181,12 @@ function renderTabela() {
   const limparBtn = document.getElementById('prod-limpar');
   if (ativosEl) {
     const partes = [];
-    if (_ui.tipoReceita && _ui.tipoReceita !== 'todos') partes.push('Tipo: ' + (TIPO_LABEL[_ui.tipoReceita] || _ui.tipoReceita));
     if (_ui.quick !== 'todos') {
       const chip = CHIPS.find(c => c.id === _ui.quick);
       if (chip) partes.push('Filtro: ' + chip.label);
     }
     if (_ui.grupo) partes.push('Grupo: ' + _ui.grupo);
     if (_ui.fabricante) partes.push('Fabricante: ' + _ui.fabricante);
-    if (_ui.servico) partes.push('Serviço: ' + _ui.servico);
     if (_ui.busca) partes.push('Busca: "' + _ui.busca + '"');
     ativosEl.textContent = partes.length ? partes.join(' · ') : '';
     if (limparBtn) limparBtn.style.display = partes.length ? 'inline-block' : 'none';
@@ -1343,7 +1196,7 @@ function renderTabela() {
   if (!tbody) return;
 
   if (pageRows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">Nenhum item encontrado com esses filtros.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">Nenhum produto encontrado com esses filtros.</td></tr>';
   } else {
     tbody.innerHTML = pageRows.map(p => {
       const corCurva = p.curva === 'A' ? 'var(--af-verde)' : p.curva === 'B' ? 'var(--af-amarelo)' : '#94a3b8';
@@ -1373,8 +1226,6 @@ function renderTabela() {
         ? `${p.numClientes}${p.concentrado ? ' <span title="Concentrado em 1 cliente" style="color:var(--af-amarelo);">⚠</span>' : ''}`
         : '—';
 
-      const fabDisplay = p.tipoReceita === 'servico' ? '—' : escapeHtml(p.fabricante);
-
       return `
         <tr data-codigo="${escapeHtml(p.codigo)}">
           <td><span class="badge" style="background:${corCurva}15;color:${corCurva};border:1px solid ${corCurva}40;font-weight:700;">${p.curva}</span></td>
@@ -1384,7 +1235,7 @@ function renderTabela() {
           </td>
           <td><div class="prod-desc" title="${escapeHtml(p.descricao)}">${escapeHtml(p.descricao)}${semCadastroTag}</div></td>
           <td style="font-size:11px; color:#64748b;">${escapeHtml(p.grupo)}</td>
-          <td style="font-size:11px; color:#64748b;">${fabDisplay}</td>
+          <td style="font-size:11px; color:#64748b;">${escapeHtml(p.fabricante)}</td>
           <td class="num">${p.qtd > 0 ? fmtNum(p.qtd, 0) : '—'}</td>
           <td class="num"><strong>${p.valor > 0 ? fmtBRL(p.valor) : 'R$ 0,00'}</strong></td>
           <td class="num">${clientesCell}</td>
@@ -1433,10 +1284,7 @@ function atualizarMixAtivo() {
   container.querySelectorAll('[data-mix-campo]').forEach(el => {
     const campo = el.dataset.mixCampo;
     const valor = el.dataset.mixValor;
-    let ativo = false;
-    if (campo === 'grupo') ativo = _ui.grupo === valor;
-    else if (campo === 'fabricante') ativo = _ui.fabricante === valor;
-    else if (campo === 'servico') ativo = _ui.servico === valor;
+    const ativo = campo === 'grupo' ? (_ui.grupo === valor) : (_ui.fabricante === valor);
     el.classList.toggle('active', ativo);
     const lbl = el.querySelector('.pmix-label');
     if (lbl) {
@@ -1447,21 +1295,13 @@ function atualizarMixAtivo() {
 
   const stGrupo = document.getElementById('mix-grupo-status');
   if (stGrupo) {
-    if (_ui.tipoReceita === 'servico') {
-      if (_ui.servico) {
-        stGrupo.innerHTML = `<span style="color:#0F172A;font-weight:700;">Filtrado: ${escapeHtml(_ui.servico)}</span>
-          <button class="pmix-clear" data-clear-mix="servico" style="margin-left:6px;">limpar</button>`;
-      } else {
-        stGrupo.textContent = 'clique para filtrar';
-      }
-    } else if (_ui.grupo) {
+    if (_ui.grupo) {
       stGrupo.innerHTML = `<span style="color:#0F172A;font-weight:700;">Filtrado: ${escapeHtml(_ui.grupo)}</span>
         <button class="pmix-clear" data-clear-mix="grupo" style="margin-left:6px;">limpar</button>`;
     } else {
       stGrupo.textContent = 'clique para filtrar';
     }
   }
-
   const stFab = document.getElementById('mix-fabricante-status');
   if (stFab) {
     if (_ui.fabricante) {
@@ -1480,12 +1320,10 @@ function atualizarMixAtivo() {
         _ui.grupo = '';
         const sel = document.getElementById('prod-filtro-grupo');
         if (sel) sel.value = '';
-      } else if (campo === 'fabricante') {
+      } else {
         _ui.fabricante = '';
         const sel = document.getElementById('prod-filtro-fabricante');
         if (sel) sel.value = '';
-      } else if (campo === 'servico') {
-        _ui.servico = '';
       }
       _ui.page = 1;
       renderTabela();
@@ -1511,7 +1349,6 @@ function bindEventos(container, dados, per) {
       }
       _ui.periodo.tipo = 'custom';
       _ui.page = 1;
-      _ui.servico = '';
       renderProdutos();
       return;
     }
@@ -1521,7 +1358,6 @@ function bindEventos(container, dados, per) {
     _ui.periodo.tipo = tipo;
     _ui.periodo.valor = valor;
     _ui.page = 1;
-    _ui.servico = '';
     renderProdutos();
   };
 
@@ -1536,7 +1372,6 @@ function bindEventos(container, dados, per) {
       _ui.periodo.customIni = ini;
       _ui.periodo.customFim = fim;
       _ui.page = 1;
-      _ui.servico = '';
       renderProdutos();
     };
   }
@@ -1579,7 +1414,7 @@ function bindEventos(container, dados, per) {
   const limpar = document.getElementById('prod-limpar');
   if (limpar) {
     limpar.onclick = () => {
-      _ui.busca = ''; _ui.grupo = ''; _ui.fabricante = ''; _ui.servico = ''; _ui.quick = 'todos'; _ui.page = 1;
+      _ui.busca = ''; _ui.grupo = ''; _ui.fabricante = ''; _ui.quick = 'todos'; _ui.page = 1;
       if (buscaEl) buscaEl.value = '';
       if (selGrupo) selGrupo.value = '';
       if (selFab) selFab.value = '';
@@ -1616,22 +1451,17 @@ function bindEventos(container, dados, per) {
     if (campo === 'grupo') {
       _ui.grupo = (_ui.grupo === valor) ? '' : valor;
       if (selG) selG.value = _ui.grupo;
-    } else if (campo === 'fabricante') {
+    } else {
       _ui.fabricante = (_ui.fabricante === valor) ? '' : valor;
       if (selF) selF.value = _ui.fabricante;
-    } else if (campo === 'servico') {
-      _ui.servico = (_ui.servico === valor) ? '' : valor;
     }
     _ui.page = 1;
     renderTabela();
 
     const card = document.getElementById('prod-ranking-card');
     if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    let ativoAgora = '';
-    if (campo === 'grupo') ativoAgora = _ui.grupo;
-    else if (campo === 'fabricante') ativoAgora = _ui.fabricante;
-    else if (campo === 'servico') ativoAgora = _ui.servico;
-    if (ativoAgora) toast(`✓ Filtrado por ${campo === 'grupo' ? 'Grupo' : (campo === 'fabricante' ? 'Fabricante' : 'Serviço')}: ${ativoAgora}`);
+    const ativoAgora = (campo === 'grupo' ? _ui.grupo : _ui.fabricante);
+    if (ativoAgora) toast(`✓ Filtrado por ${campo === 'grupo' ? 'Grupo' : 'Fabricante'}: ${ativoAgora}`);
   };
   container.addEventListener('click', container._produtosMixHandler);
 
@@ -1694,10 +1524,6 @@ async function abrirProduto360(produto, per) {
   const mc = modal.querySelector('.modal-content');
   mc.className = 'modal-content p360-modal-content';
 
-  const tipoLabel = produto.tipoReceita === 'servico' ? 'Serviço'
-    : produto.tipoReceita === 'pneu' ? 'Pneu'
-    : produto.tipoReceita === 'peca' ? 'Peça' : '';
-
   mc.innerHTML = `
     <div class="p360-header">
       <div style="min-width:0; flex:1;">
@@ -1705,13 +1531,13 @@ async function abrirProduto360(produto, per) {
         <p style="font-size:12px; margin:4px 0 0; color:#64748b; overflow:hidden; text-overflow:ellipsis;">
           Cód.: <strong>${escapeHtml(produto.codigo)}</strong>
           ${produto.codigoFabricante ? ` · Cód. Fab.: <strong>${escapeHtml(produto.codigoFabricante)}</strong>` : ''}
-          · Grupo: ${escapeHtml(produto.grupo)}${tipoLabel ? ' · ' + tipoLabel : ''}${produto.tipoReceita === 'servico' ? '' : ' · Fabricante: ' + escapeHtml(produto.fabricante)}
+          · Grupo: ${escapeHtml(produto.grupo)} · Fabricante: ${escapeHtml(produto.fabricante)}
         </p>
       </div>
       <button class="btn btn-sm" id="p360-fechar" style="flex-shrink:0;">Fechar</button>
     </div>
     <div class="p360-scroll" id="p360-scroll">
-      <div id="p360-body"><div class="p360-vazio">Carregando dados…</div></div>
+      <div id="p360-body"><div class="p360-vazio">Carregando dados do produto…</div></div>
     </div>
   `;
   modal.classList.add('show');
@@ -1738,16 +1564,12 @@ async function carregarDadosProduto360(produto, per) {
   const rowsRaw = await fetchAllPaginado(() =>
     session.sb
       .from('vendas_itens_produto_cliente_mom')
-      .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd, tipo_receita')
+      .select('periodo_ini, periodo_fim, cliente_norm, vendedor_id, filial_id, valor, qtd')
       .eq('produto_codigo', produto.codigo)
       .gte('periodo_fim', rangeIni)
       .lte('periodo_ini', rangeFim)
       .order('periodo_fim', { ascending: true })
-      .order('periodo_ini', { ascending: true })
       .order('cliente_norm', { ascending: true })
-      .order('vendedor_id', { ascending: true })
-      .order('filial_id', { ascending: true })
-      .order('tipo_receita', { ascending: true })
   );
 
   const adminIds = ui.incluirAdministrativos
@@ -1758,7 +1580,6 @@ async function carregarDadosProduto360(produto, per) {
     if (!filialNoEscopo(v.filial_id, ui.escopoAtual)) return false;
     if (ui.modoVendedor && v.vendedor_id !== ui.modoVendedor) return false;
     if (!ui.incluirAdministrativos && v.vendedor_id && adminIds.has(v.vendedor_id)) return false;
-    if (produto.tipoReceita && v.tipo_receita && v.tipo_receita !== produto.tipoReceita) return false;
     return true;
   });
 
@@ -1907,8 +1728,6 @@ function renderProduto360Body(d, produto) {
     semestre: 'Evolução (últimos 4 semestres)',
   }[per.evolucaoTipo] || 'Evolução';
 
-  const itemLabel = produto.tipoReceita === 'servico' ? 'Serviço' : 'produto';
-
   const evolHtml = `
     <div class="p360-evol-head">
       <span class="p360-evol-resumo">Total no período exibido: <strong>${fmtBRL(totalEvolVal)}</strong> · <strong>${fmtNum(totalEvolQtd, 0)} un.</strong></span>
@@ -1976,7 +1795,7 @@ function renderProduto360Body(d, produto) {
 
     <div class="p360-grid">
       <div class="p360-card">
-        <div class="p360-title">🏆 Top clientes do ${itemLabel}</div>
+        <div class="p360-title">🏆 Top clientes do produto</div>
         ${renderLista(d.topClientes, 'Sem clientes no período.', c => fmtBRL(c.valor), '#0F172A')}
       </div>
       <div class="p360-card">
@@ -1988,14 +1807,14 @@ function renderProduto360Body(d, produto) {
     <div class="p360-grid" style="margin-top:16px;">
       <div class="p360-card">
         <div class="p360-title" style="color:#16a34a;">🎯 Oportunidade de cross-sell</div>
-        ${renderLista(d.crossSell, 'Nenhum cliente ativo sem esse item.', c => fmtBRL(c.valor) + '/mês', '#16a34a')}
+        ${renderLista(d.crossSell, 'Nenhum cliente ativo sem esse produto.', c => fmtBRL(c.valor) + '/mês', '#16a34a')}
       </div>
       <div class="p360-card">
         <div class="p360-title">💡 Como agir</div>
         <div style="font-size:12px; color:#475569; line-height:1.6;">
           <p style="margin:0 0 6px;">• <strong>Top clientes:</strong> ligue para repor antes de acabarem (compra recorrente).</p>
           <p style="margin:0 0 6px;">• <strong>Quem parou:</strong> use o Zap ou ligue para reativar a compra deste item.</p>
-          <p style="margin:0 0 6px;">• <strong>Cross-sell:</strong> clientes ativos que compram da empresa, mas não este item — abordagem de oferta direcionada.</p>
+          <p style="margin:0 0 6px;">• <strong>Cross-sell:</strong> clientes ativos que compram da empresa, mas não este produto — abordagem de oferta direcionada.</p>
         </div>
       </div>
     </div>
