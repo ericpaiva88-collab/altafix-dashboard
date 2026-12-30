@@ -182,6 +182,7 @@ export async function sbCarregarTudo(lite = false) {
     ] })]);
   }
 
+  out._consultadas = promessas.map(p => p[0]);
   const resultados = await Promise.allSettled(promessas.map(p => p[1]));
 
   resultados.forEach((r, i) => {
@@ -247,8 +248,18 @@ export function aplicarDadosDoBanco(d) {
   codigoExterno: v.codigo_externo || null
 }));
   }
-  if (d.clientes && d.clientes.length > 0) {
-    state.clientes = d.clientes.map(c => ({
+  const consultou = (nome, chave) => Array.isArray(d._consultadas)
+    ? d._consultadas.includes(nome) : Array.isArray(d[chave]);
+  const falhou = nome => (d._falhas || []).some(f => {
+    if (f.tabela !== nome) return false;
+    console.error('[Clientes] Falha na consulta de ' + nome + ':', f.erro);
+    return true;
+  });
+  if (consultou('clientes', 'clientes')) {
+    // Uma resposta vazia é válida. Nunca deixar uma carteira antiga na tela.
+    const erro = falhou('clientes');
+    state._cargaCarteira.clientes = erro ? 'erro' : 'ok';
+    state.clientes = (erro ? [] : (d.clientes || [])).filter(Boolean).map(c => ({
   id: c.id, filialId: c.filial_id, vendedor: c.vendedor_id,
   nome: c.nome, codigo: c.codigo, cidade: c.cidade, uf: c.uf, cnpj: c.cnpj, telefone: c.telefone,
   valorTotal: Number(c.valor_total), numCompras: c.num_compras,
@@ -329,8 +340,10 @@ export function aplicarDadosDoBanco(d) {
       valorVenda: Number(lv.valor_venda) || 0, diasEntre: lv.dias_entre
     }));
   }
-  if (d.clientesImportacoes && d.clientesImportacoes.length > 0) {
-    state.clientesImportacoes = d.clientesImportacoes.map(r => ({
+  if (consultou('clientes_importacoes', 'clientesImportacoes')) {
+    const erro = falhou('clientes_importacoes');
+    state._cargaCarteira.historico = erro ? 'erro' : 'ok';
+    state.clientesImportacoes = (erro ? [] : (d.clientesImportacoes || [])).filter(Boolean).map(r => ({
       filialId: r.filial_id, periodoIni: r.periodo_ini, periodoFim: r.periodo_fim,
       clienteNorm: r.cliente_norm, nome: r.nome, codigo: r.codigo, cidade: r.cidade, uf: r.uf,
       vendedor: r.vendedor_id, valor: Number(r.valor) || 0,

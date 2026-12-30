@@ -37,6 +37,7 @@ export const state = {
   metas: [],
   produtosMes: [],
   clientesImportacoes: [],
+  _cargaCarteira: { clientes: 'pendente', historico: 'pendente' },
   vendasItens: [],
   ligacoes: [],
   ligacoesVendas: [],

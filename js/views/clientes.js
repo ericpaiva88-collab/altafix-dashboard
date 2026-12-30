@@ -4,12 +4,14 @@
 
 import { state, ui, session } from '../state.js';
 import { fmtBRL, escapeHtml, diffDias, normalizarNomeCliente, abrirWhatsApp, isoDate, toast } from '../utils.js';
-import { clientesNoEscopo } from '../calc.js';
+import { clientesNoEscopo, filialNoEscopo } from '../calc.js';
+import { contextoCarteira, restringirCarteira, idCarteira, chaveHistoricoCliente, mesesCarteira, cidadeCarteira } from '../clientes-carteira.js';
 import { imprimirHTML } from './painel.js';
 
 let filtroAtivo = 'todos';
 let sortCol = 'variacao'; 
-let sortDir = 'asc';      
+let sortDir = 'asc';
+let ultimoContexto = null;      
 
 function limparParaBusca(txt) {
   return String(txt || '')
@@ -21,33 +23,107 @@ function limparParaBusca(txt) {
     .trim();
 }
 
+function mensagemCarteira(titulo, mensagem) {
+  const kpis = document.getElementById('clientes-kpis');
+  const corpo = document.getElementById('tbody-clientes');
+  const contagem = document.getElementById('clientes-count');
+  const imprimir = document.getElementById('btn-imprimir-clientes');
+  if (kpis) kpis.innerHTML = '<div class="kpi-card"><div class="kpi-header">CARTEIRA</div><div class="kpi-value">—</div><div class="kpi-hint">' + escapeHtml(titulo) + '</div></div>';
+  if (contagem) contagem.textContent = titulo;
+  if (corpo) corpo.innerHTML = '<tr><td colspan="6" style="text-align:center;padding:32px;color:#64748b;">' + escapeHtml(mensagem) + '</td></tr>';
+  if (imprimir) imprimir.onclick = () => toast('⚠ A carteira ainda não está disponível.');
+}
+
 export function renderClientes() {
+  try {
+    renderClientesInterno();
+  } catch (erro) {
+    console.error('[Clientes] Falha ao renderizar carteira:', erro);
+    mensagemCarteira('Falha ao exibir a carteira', 'Não foi possível exibir os clientes. Atualize a página e, se continuar, informe o suporte com o erro do console.');
+  }
+}
+
+function renderClientesInterno() {
   const kpisEl = document.getElementById('clientes-kpis');
   const tbody = document.getElementById('tbody-clientes');
   const countEl = document.getElementById('clientes-count');
-  if (!tbody) return;
+  if (!tbody || !kpisEl) return;
 
-  const selVend = document.getElementById('filtro-cliente-vend');
-  if (selVend && selVend.options.length <= 1) {
-    let opts = '<option value="">Todos vendedores</option>';
-    state.vendedores.filter(v => v.ativo && (v.papel === 'vendedor' || v.papel === 'diretor')).forEach(v => {
-      opts += `<option value="${v.id}">${escapeHtml(v.nome)}</option>`;
-    });
-    selVend.innerHTML = opts;
+  const contexto = contextoCarteira(session.vendedor, ui.modoVendedor);
+  if (contexto.bloqueado) {
+    mensagemCarteira('Perfil não identificado', 'Não foi possível identificar o vendedor do seu login. Entre novamente.');
+    return;
   }
-
+  const carga = state._cargaCarteira || {};
+  if (carga.clientes === 'erro') {
+    mensagemCarteira('Falha na consulta', 'Não foi possível consultar a carteira no servidor. Atualize a página. Se persistir, confirme as permissões do seu perfil.');
+    return;
+  }
+  if (carga.clientes === 'pendente') {
+    mensagemCarteira('Carregando carteira', 'Aguarde o carregamento dos clientes.');
+    return;
+  }
+  const historicoOk = carga.historico === 'ok';
+  const histAviso = carga.historico === 'erro' ? 'Histórico indisponível' : 'Carregando histórico';
+  const selVend = document.getElementById('filtro-cliente-vend');
   const selCidade = document.getElementById('filtro-cliente-cidade');
-  if (selCidade && selCidade.options.length <= 1) {
-    let cidadesSet = new Set();
-    const addCidade = (cid) => { if (cid && cid !== '_') cidadesSet.add(cid.trim()); };
-    state.clientes.forEach(c => addCidade(c.cidade));
-    (state.clientesImportacoes || []).forEach(ci => addCidade(ci.cidade));
-    
-    let opts = '<option value="">Todas cidades</option>';
-    Array.from(cidadesSet).sort().forEach(cid => {
-      opts += `<option value="${escapeHtml(cid)}">${escapeHtml(cid)}</option>`;
+  const busca = document.getElementById('filtro-cliente-busca');
+  const chaveContexto = JSON.stringify([ui.escopoAtual, contexto.vendedorId, contexto.fixo]);
+  if (ultimoContexto !== null && ultimoContexto !== chaveContexto) {
+    // Elimina filtros antigos que poderiam zerar a lista do novo vendedor.
+    filtroAtivo = 'todos';
+    if (busca) busca.value = '';
+    if (selVend) selVend.value = '';
+    if (selCidade) selCidade.value = '';
+  }
+  ultimoContexto = chaveContexto;
+
+  const baseFilial = clientesNoEscopo(ui.escopoAtual);
+  if (selVend) {
+    const anterior = idCarteira(selVend.value);
+    const vendedores = (state.vendedores || []).filter(v => v && v.ativo &&
+      (v.papel === 'vendedor' || v.papel === 'diretor') &&
+      filialNoEscopo(v.filialId, ui.escopoAtual));
+    if (contexto.fixo) {
+      const perfil = (state.vendedores || []).find(v => idCarteira(v.id) === contexto.vendedorId)
+        || (idCarteira(session.vendedor?.id) === contexto.vendedorId ? session.vendedor : null);
+      selVend.innerHTML = '<option value="' + escapeHtml(contexto.vendedorId) + '">' +
+        escapeHtml(perfil?.nome || 'Vendedor selecionado') + '</option>';
+      selVend.value = contexto.vendedorId;
+      selVend.disabled = true;
+    } else {
+      selVend.innerHTML = '<option value="">Todos vendedores</option>' + vendedores.map(v =>
+        '<option value="' + escapeHtml(idCarteira(v.id)) + '">' + escapeHtml(v.nome) + '</option>').join('');
+      selVend.value = vendedores.some(v => idCarteira(v.id) === anterior) ? anterior : '';
+      selVend.disabled = false;
+    }
+  }
+  const fVend = contexto.vendedorId || idCarteira(selVend?.value);
+  const clientes = restringirCarteira(baseFilial, contexto, fVend);
+
+  // O histórico usa filial + nome normalizado para não cruzar homônimos de lojas diferentes.
+  const mapaAtual = new Map(), mapaAnt = new Map(), infoExtra = new Map();
+  const { atual: mesAtual, anterior: mesAnt } = mesesCarteira();
+  (state.clientesImportacoes || []).forEach(ci => {
+    if (!ci || !ci.periodoIni || !ci.clienteNorm) return;
+    const mes = String(ci.periodoIni).slice(0, 7);
+    const chave = chaveHistoricoCliente(ci.filialId, normalizarNomeCliente(ci.clienteNorm));
+    const valor = Number(ci.valor) || 0;
+    if (mes === mesAtual) mapaAtual.set(chave, (mapaAtual.get(chave) || 0) + valor);
+    if (mes === mesAnt) mapaAnt.set(chave, (mapaAnt.get(chave) || 0) + valor);
+    if (ci.cidade || ci.codigo) infoExtra.set(chave, { cidade: cidadeCarteira(ci.cidade), codigo: ci.codigo });
+  });
+  if (selCidade) {
+    const anterior = cidadeCarteira(selCidade.value);
+    const cidades = new Set();
+    clientes.forEach(c => {
+      const chave = chaveHistoricoCliente(c.filialId, normalizarNomeCliente(c.nome));
+      const cidade = cidadeCarteira(c.cidade) || infoExtra.get(chave)?.cidade || '';
+      if (cidade) cidades.add(cidade);
     });
-    selCidade.innerHTML = opts;
+    selCidade.innerHTML = '<option value="">Todas cidades</option>' + [...cidades].sort().map(cid =>
+      '<option value="' + escapeHtml(cid) + '">' + escapeHtml(cid) + '</option>').join('');
+    selCidade.value = cidades.has(anterior) ? anterior : '';
   }
 
   document.querySelectorAll('[data-filtro]').forEach(btn => {
@@ -68,49 +144,31 @@ export function renderClientes() {
     };
   });
 
-  const fBusca = document.getElementById('filtro-cliente-busca')?.value || '';
-  const fBuscaLimpa = limparParaBusca(fBusca); 
-  const fVend = selVend?.value || ''; 
-  const fCidade = selCidade?.value || ''; 
+  const fBusca = busca?.value || '';
+  const fBuscaLimpa = limparParaBusca(fBusca);
+  const fCidade = selCidade?.value || '';
   const hj = isoDate(new Date());
 
-  const mesAtual = hj.slice(0, 7);
-  const dAnt = new Date(); dAnt.setMonth(dAnt.getMonth() - 1);
-  const mesAnt = dAnt.getFullYear() + '-' + String(dAnt.getMonth() + 1).padStart(2, '0');
-
-  const mapaAtual = {};
-  const mapaAnt = {};
-  const infoExtra = {};
-
-  (state.clientesImportacoes || []).forEach(ci => {
-    if (!ci.periodoIni) return;
-    const mes = ci.periodoIni.slice(0, 7);
-    const norm = ci.clienteNorm;
-    if (mes === mesAtual) mapaAtual[norm] = (mapaAtual[norm] || 0) + (ci.valor || 0);
-    if (mes === mesAnt) mapaAnt[norm] = (mapaAnt[norm] || 0) + (ci.valor || 0);
-    if (ci.cidade || ci.codigo) infoExtra[norm] = { cidade: ci.cidade, codigo: ci.codigo };
-  });
-
-  let clientes = clientesNoEscopo(ui.escopoAtual);
-  
   const clientesComVar = clientes.map(c => {
-    const norm = normalizarNomeCliente(c.nome);
-    const vAt = mapaAtual[norm] || 0;
-    const vAnt = mapaAnt[norm] || 0;
+    const chave = chaveHistoricoCliente(c.filialId, normalizarNomeCliente(c.nome));
+    const vAt = mapaAtual.get(chave) || 0;
+    const vAnt = mapaAnt.get(chave) || 0;
     const delta = vAt - vAnt;
     
-    const diasSemComprar = c.ultimaCompra ? diffDias(c.ultimaCompra, hj) : 9999;
-    const vendedorObj = state.vendedores.find(x => x.id === c.vendedor);
+    const dias = c.ultimaCompra ? diffDias(String(c.ultimaCompra).slice(0,10), hj) : NaN;
+    const diasSemComprar = Number.isFinite(dias) ? dias : 9999;
+    const vendedorObj = state.vendedores.find(x => idCarteira(x.id) === idCarteira(c.vendedor));
     const nomeVendedor = vendedorObj ? vendedorObj.nome : '—';
 
     let statusMom = 'neutro';
-    if (vAt > 0 && vAnt === 0) statusMom = 'novo';
+    if (!historicoOk) statusMom = 'neutro';
+    else if (vAt > 0 && vAnt === 0) statusMom = 'novo';
     else if (vAt === 0 && vAnt > 0) statusMom = 'perdido';
     else if (delta > 0) statusMom = 'crescimento';
     else if (delta < 0) statusMom = 'queda';
 
-    const extra = infoExtra[norm] || {};
-    const cidadeFinal = (c.cidade && c.cidade !== '_') ? c.cidade : (extra.cidade || '');
+    const extra = infoExtra.get(chave) || {};
+    const cidadeFinal = cidadeCarteira(c.cidade) || extra.cidade || '';
 
     return { 
       ...c, cidade: cidadeFinal, codigo: c.codigo || extra.codigo,
@@ -133,8 +191,8 @@ export function renderClientes() {
     </div>
     <div class="kpi-card" style="border-left:3px solid var(--af-vermelho);">
       <div class="kpi-header">EM QUEDA NO MÊS</div>
-      <div class="kpi-value" style="color:var(--af-vermelho)">${emQueda.length}</div>
-      <div class="kpi-hint">${fmtBRL(valorQueda)} perdidos/ reduzidos</div>
+      <div class="kpi-value" style="color:var(--af-vermelho)">${historicoOk ? emQueda.length : '—'}</div>
+      <div class="kpi-hint">${historicoOk ? fmtBRL(valorQueda) + ' perdidos/ reduzidos' : histAviso}</div>
     </div>
     <div class="kpi-card" style="border-left:3px solid var(--af-amarelo);">
       <div class="kpi-header">EM RISCO (30-180D)</div>
@@ -144,7 +202,6 @@ export function renderClientes() {
   `;
 
   const filtrados = clientesComVar.filter(c => {
-    if (fVend && c.vendedor !== fVend) return false;
     if (fCidade && limparParaBusca(c.cidade) !== limparParaBusca(fCidade)) return false;
     if (fBuscaLimpa) {
       const alvo = limparParaBusca((c.nome || '') + ' ' + (c.cidade || '') + ' ' + (c.codigo || '') + ' ' + (c.cnpj || ''));
@@ -173,25 +230,30 @@ export function renderClientes() {
   const iconEl = document.getElementById('icon-' + sortCol);
   if (iconEl) iconEl.textContent = sortDir === 'asc' ? ' ▲' : ' ▼';
 
-  if (countEl) countEl.textContent = filtrados.length + ' clientes';
+  if (countEl) countEl.textContent = filtrados.length + ' clientes' + (historicoOk ? '' : ' · ' + histAviso);
 
   const btnImprimir = document.getElementById('btn-imprimir-clientes');
   if (btnImprimir) {
     btnImprimir.onclick = () => {
       if (filtrados.length === 0) return toast('⚠ Nenhum cliente para imprimir.');
-      gerarImpressaoClientes(filtrados, fVend, fCidade, fBusca, filtroAtivo);
+      gerarImpressaoClientes(filtrados, fVend, fCidade, fBusca, filtroAtivo, historicoOk);
     };
   }
 
   if (filtrados.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:32px; color:#888;">Nenhum cliente encontrado com esses filtros.</td></tr>';
+    const mensagem = clientesComVar.length === 0
+      ? 'Nenhum cliente retornado para esta carteira. Confira o vínculo dos clientes ao vendedor e as permissões de leitura.'
+      : (!historicoOk && ['queda', 'crescimento'].includes(filtroAtivo)
+        ? histAviso + '. Selecione Todos para ver a carteira.'
+        : 'Nenhum cliente encontrado com esses filtros.');
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:32px; color:#888;">' + escapeHtml(mensagem) + '</td></tr>';
     return;
   }
 
   tbody.innerHTML = filtrados.slice(0, 200).map(c => {
-    const v = state.vendedores.find(x => x.id === c.vendedor);
+    const v = state.vendedores.find(x => idCarteira(x.id) === idCarteira(c.vendedor));
     
-    const fatTxt = c.vAt > 0 ? `<strong>${fmtBRL(c.vAt)}</strong>` : `<span style="color:#888;">R$ 0,00</span>`;
+    const fatTxt = !historicoOk ? '—' : c.vAt > 0 ? `<strong>${fmtBRL(c.vAt)}</strong>` : `<span style="color:#888;">R$ 0,00</span>`;
 
     let varBadge = '<span class="badge neutral">—</span>';
     if (c.statusMom === 'novo') varBadge = '<span class="badge" style="background:#E0E7FF; color:#3730A3;">✨ NOVO</span>';
@@ -199,7 +261,7 @@ export function renderClientes() {
     else if (c.statusMom === 'crescimento') varBadge = `<span style="color:var(--af-verde); font-weight:600; font-size:12px;">▲ +${fmtBRL(c.delta)}</span>`;
     else if (c.statusMom === 'queda') varBadge = `<span style="color:var(--af-vermelho); font-weight:600; font-size:12px;">▼ -${fmtBRL(Math.abs(c.delta))}</span>`;
 
-    let tel = obterTelefoneCliente(c.nome);
+    let tel = obterTelefoneCliente(c);
     
     // LÓGICA DEFINITIVA DO WHATSAPP
     let nomeVendedorZap = '';
@@ -218,7 +280,7 @@ export function renderClientes() {
 
     let btnVer = `<button class="btn btn-sm" title="Ver Cliente 360" style="background:#F1F5F9; color:#0F172A; border-color:#CBD5E1;" onclick="event.stopPropagation(); window._abrirCliente360 && window._abrirCliente360('${c.id}')">👁️</button>`;
 
-    const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
+    const ultimaTxt = c.ultimaCompra ? String(c.ultimaCompra).slice(0,10).split('-').reverse().join('/') : '—';
     const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
     const codTxt = c.codigo ? `[${c.codigo}] ` : '';
     const cidTxt = c.cidade ? `<br><span style="font-size:11px; color:#888;">${escapeHtml(c.cidade)}</span>` : '';
@@ -257,7 +319,7 @@ window._agendarCliente = function(nome, codigo, cidade, uf, telefone, vendedorId
   window._abrirModalLigacao(null, prefill);
 };
 
-function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
+function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo, historicoOk) {
   let subTitulo = '';
   if (fVend) {
     const v = state.vendedores.find(x => x.id === fVend);
@@ -276,8 +338,8 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
   html += '</tr></thead><tbody>';
 
   lista.forEach(c => {
-    const v = state.vendedores.find(x => x.id === c.vendedor);
-    const fatTxt = c.vAt > 0 ? fmtBRL(c.vAt) : 'R$ 0,00';
+    const v = state.vendedores.find(x => idCarteira(x.id) === idCarteira(c.vendedor));
+    const fatTxt = !historicoOk ? '—' : c.vAt > 0 ? fmtBRL(c.vAt) : 'R$ 0,00';
     
     let varBadge = '—';
     let corVar = '#333';
@@ -286,7 +348,7 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
     else if (c.statusMom === 'crescimento') { varBadge = `▲ +${fmtBRL(c.delta)}`; corVar = '#16A34A'; }
     else if (c.statusMom === 'queda') { varBadge = `▼ -${fmtBRL(Math.abs(c.delta))}`; corVar = '#DC2626'; }
 
-    const ultimaTxt = c.ultimaCompra ? c.ultimaCompra.split('-').reverse().join('/') : '—';
+    const ultimaTxt = c.ultimaCompra ? String(c.ultimaCompra).slice(0,10).split('-').reverse().join('/') : '—';
     const diasTxt = c.diasSemComprar < 9999 ? `(${c.diasSemComprar}d)` : '';
     const codTxt = c.codigo ? `[${c.codigo}] ` : '';
     const cidTxt = c.cidade ? `<br><small style="color:#666;">${c.cidade}</small>` : '';
@@ -304,16 +366,14 @@ function gerarImpressaoClientes(lista, fVend, fCidade, fBusca, filtroAtivo) {
   imprimirHTML('Carteira de Clientes', subTitulo, html);
 }
 
-function obterTelefoneCliente(nomeCliente) {
-  const norm = normalizarNomeCliente(nomeCliente);
-  // 1) Cadastro (fonte oficial)
-  const cli = state.clientes.find(c => normalizarNomeCliente(c.nome) === norm);
-  if (cli && cli.telefone) return cli.telefone;
-  // 2) Fallback: ligação mais recente com telefone
-  const ligs = state.ligacoes.filter(l => normalizarNomeCliente(l.empresa) === norm && l.telefone);
-  if (ligs.length > 0) {
-    ligs.sort((a, b) => (b.data || '').localeCompare(a.data || ''));
-    return ligs[0].telefone;
-  }
-  return null;
+function obterTelefoneCliente(cliente) {
+  // Não recuperar contatos de outra filial ou carteira por coincidência de nome.
+  if (cliente.telefone) return cliente.telefone;
+  const norm = normalizarNomeCliente(cliente.nome);
+  const ligs = (state.ligacoes || []).filter(l => l &&
+    normalizarNomeCliente(l.empresa) === norm && l.telefone &&
+    idCarteira(l.filialId) === idCarteira(cliente.filialId) &&
+    idCarteira(l.vendedor) === idCarteira(cliente.vendedor));
+  ligs.sort((a, b) => String(b.data || '').localeCompare(String(a.data || '')));
+  return ligs[0]?.telefone || null;
 }

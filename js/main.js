@@ -14,6 +14,7 @@ import { renderLigacoes, abrirModalLigacao } from './views/ligacoes.js';
 import { setupConfig, renderConfig, renderTudo } from './views/config.js';
 import { renderAnalise } from './views/analise.js';
 import { abrirCliente360 } from './views/cliente360.js';
+import { resolverModo } from './business-mode.js';
 
 export function parseEscopo(str) {
   if (!str || str === 'ALL') return { tipo: 'all' };
@@ -61,7 +62,9 @@ function popularModoVendedor() {
   if (!sel) return;
   let opts = '<option value="">👁️ Modo: Filial</option>';
   if (state.vendedores) {
-    state.vendedores.filter(v => v.ativo && (v.papel === 'vendedor' || v.papel === 'diretor')).forEach(v => {
+    const ctx = resolverModo(state.filiais,ui.escopoAtual,session.vendedor?.papel);
+    const allowed = ctx.modo==='distribuidora'?new Set(ctx.filiais.map(f=>f.id)):null;
+    state.vendedores.filter(v => v.ativo && (v.papel === 'vendedor' || v.papel === 'diretor') && (!allowed || allowed.has(v.filialId))).forEach(v => {
       opts += '<option value="' + v.id + '">👤 ' + v.nome + '</option>';
     });
   }
@@ -74,9 +77,54 @@ window._popularModoVendedor = popularModoVendedor;
 window._abrirWhatsApp = abrirWhatsAppCliente;
 window._abrirModalLigacao = abrirModalLigacao;
 window._abrirCliente360 = abrirCliente360;
-window._renderTudo = renderTudo;
-window._renderPainel = renderPainel;
-window._renderAnalise = renderAnalise;
+let contextoAtual = null;
+let chaveFrame = null;
+function legadoAtivo(){return !contextoAtual || ['legado','distribuidora'].includes(contextoAtual.modo);}
+function mostrarAba(tab) {
+  document.querySelectorAll('.sidebar-nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('.tab-content').forEach(t=>t.classList.toggle('active',t.id==='tab-'+tab));
+}
+function aplicarContexto(force=false){
+  const ctx=resolverModo(state.filiais,ui.escopoAtual,session.vendedor?.papel);
+  contextoAtual=ctx;
+  if(ctx.modo==='legado')return true; // preserva o perfil e o fluxo pré-existentes
+  const isLegacy=ctx.modo==='distribuidora';
+  const buttons=document.querySelectorAll('.sidebar-nav button');
+  buttons.forEach(b=>b.style.display=b.dataset.tab==='business'?(isLegacy?'none':'flex'):(isLegacy?'flex':'none'));
+  const vendor=document.getElementById('modo-vendedor');
+  if(vendor)vendor.style.display=isLegacy?'':'none';
+  document.querySelectorAll('.topbar-actions').forEach(el=>el.style.display=isLegacy?'':'none');
+  const f=document.getElementById('business-frame'),g=document.getElementById('business-group'),bn=document.getElementById('business-nav');
+  if(isLegacy){
+    if(chaveFrame!==null){f.removeAttribute('src');chaveFrame=null;}
+    if(force||document.getElementById('tab-business')?.classList.contains('active'))mostrarAba('painel');
+    return true;
+  }
+  mostrarAba('business');
+  if(ctx.modo==='auto_center'){
+    bn.textContent='Auto Center';
+    g.style.display='none';f.style.display='block';
+    const cn=ctx.filiais.map(x=>String(x.cnpj||'').replace(/\D/g,'')).filter(x=>x.length===14);
+    const key=ui.escopoAtual+'|'+cn.join(',');
+    if(chaveFrame!==key){f.src='autocenter.html?embedded=1&cnpjs='+encodeURIComponent(cn.join(','));chaveFrame=key;}
+  }else{
+    bn.textContent='Diretoria';f.style.display='none';g.style.display='block';
+    if(chaveFrame!==null){f.removeAttribute('src');chaveFrame=null;}
+    g.replaceChildren();
+    const h=document.createElement('h2');h.textContent='Visão do grupo';g.append(h);
+    const text=document.createElement('p');text.textContent='Selecione uma operação. O consolidado financeiro será disponibilizado após validar a cobertura das receitas. Pedidos e ordens de serviço não são somados.';text.style.cssText='margin:12px 0 20px;color:#64748b;max-width:700px';g.append(text);
+    for(const x of ctx.filiais){
+      const card=document.createElement('div');card.className='card-painel';card.style.cssText='display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;padding:16px;margin-bottom:10px';
+      const left=document.createElement('div'),nome=document.createElement('strong'),tipo=document.createElement('div');nome.textContent=x.nome;tipo.textContent=x.tipo==='auto_center'?'Auto Center':'Distribuidora';tipo.style.cssText='color:#64748b;font-size:12px;margin-top:4px';left.append(nome,tipo);
+      const button=document.createElement('button');button.className='btn btn-primary';button.textContent='Abrir operação';button.onclick=()=>{const se=document.getElementById('escopo-select');se.value='FILIAL:'+x.id;se.dispatchEvent(new Event('change'));};
+      card.append(left,button);g.append(card);
+    }
+  }
+  return false;
+}
+window._renderTudo = ()=>{ if(aplicarContexto())renderTudo(); };
+window._renderPainel = ()=>{ if(legadoAtivo())renderPainel(); };
+window._renderAnalise = ()=>{ if(legadoAtivo())renderAnalise(); };
 
 function mostrarLogin() {
   const tela = document.getElementById('tela-login');
@@ -189,10 +237,10 @@ function setupBotoes() {
   const helpClose = document.getElementById('help-close'); if (helpClose) helpClose.onclick = () => document.getElementById('help-modal').classList.remove('show');
   
   const escopo = document.getElementById('escopo-select'); 
-  if (escopo) escopo.onchange = e => { ui.escopoAtual = e.target.value; renderPainel(); renderAgenda(); };
+  if (escopo) escopo.onchange = e => { ui.escopoAtual = e.target.value; if(session.vendedor?.papel==='diretor'){ui.modoVendedor='';popularModoVendedor();} if(aplicarContexto(true)){renderClientes();renderPainel();renderAgenda();} };
   
   const mv = document.getElementById('modo-vendedor'); 
-  if (mv) mv.onchange = e => { ui.modoVendedor = e.target.value; renderPainel(); renderAgenda(); };
+  if (mv) mv.onchange = e => { ui.modoVendedor = e.target.value; renderClientes(); renderPainel(); renderAgenda(); };
   
   const painelMesSel = document.getElementById('painel-mes-select'); 
   if (painelMesSel) {
@@ -272,7 +320,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       setupFiltros();
       setupBotoes();
       setupConfig();
-      renderPainel();
+      if(aplicarContexto(true))renderPainel();
       toast('✓ Pronto');
       injetarToggleAdmin();
     }
